@@ -15,33 +15,35 @@ From the repository root, run:
 python -m src.dashboard
 ```
 
-Open [127.0.0.1:8000](http://127.0.0.1:8000/). The dashboard uses the local
-Python engine and saved CSVs; opening `dashboard/index.html` directly will not
-work. No npm install, network service, or optimizer is needed to view the
-results or run a live synthetic simulation. Use `--port 8001` if 8000 is busy.
-The server binds to localhost by default and is intended for a local demo.
+Open [127.0.0.1:8000](http://127.0.0.1:8000/) for the interactive layout used
+for recording. It displays the five-policy results from the finalized
+`OR_Research_Paper.pdf` and uses the paper-method simulator for new runs.
+Opening `dashboard/index.html` directly will not work. Viewing the published
+results and running a synthetic replay need no extra packages. A fresh MILP
+run needs PuLP and CBC (`python -m pip install "PuLP>=2.8,<3"`).
+
+The separate paper notebook remains available on
+[127.0.0.1:8001](http://127.0.0.1:8001/) via `python -m src.finalized_paper_dashboard`.
+Both servers bind to localhost by default.
 
 Suggested recording sequence (about two minutes):
 
-1. Turn on **Presentation**. In **Capacity sweep**, start at two workers:
-   Dynamic misses **10.25%** of modeled deadlines versus **29.02%** for static
-   EDF+DRR. Switch the metric to weighted tardiness per request to show why ATC
-   can be preferable. Try 1 and 16 workers to show the effect of capacity.
-2. In **Synthetic study**, use Overload and then Tight deadlines. Switch from
-   SLA violations to weighted tardiness and show the paired 95% intervals.
-   These are 30-seed averages, not a single favorable seed.
-3. In **Live simulator**, run Overload with 300 requests, seed 3, one worker.
-   Press **Play**, scrub to a burst, or choose a 5-second window and inspect a
-   request. The default pair misses 52.33% (static) and 21.00% (Dynamic) on this
-   particular run. Switch the second policy to ATC to compare objectives.
-4. In **MILP benchmark**, switch from 10 to 18 requests with one machine. The
-   proof count goes from 32/32 to 0/32. Explain that the latter still has a
-   feasible incumbent, but its gap is not a measured gap to the optimum.
-5. End on **Paper alignment**. Show how the earlier PDF and the aligned
-   paper differ, without presenting the older metrics as current results.
+1. Turn on **Presentation**. In **Capacity sweep** at two workers, both
+   hybrids show **34.565%** SLA violations, compared with **41.791%** for
+   FIFO. Switch to backlog and try one, four, or eight workers.
+2. In **Synthetic study**, show EDF at **10.7%** versus FIFO at **18.3%** on
+   the single-seed batch. The separate 30-seed comparison's confidence interval
+   excludes zero for mean wait, not for SLA violations.
+3. In **MILP benchmark**, show that all five policies and the 20-request MILP
+   reach zero weighted tardiness. A percentage gap is undefined when the
+   reference objective is zero.
+4. In **Live simulator**, run the Table II workload and press **Play** to
+   inspect Static and Predictive EDF+DRR. The new runs enforce DRR credit and
+   Equation (3); they are not the archived measurements shown in the paper.
 
-**Export CSV** downloads the saved table or the metrics from your latest live
-run. Press `Esc` to exit the presentation layout.
+**Export CSV** downloads the published capacity sweep, synthetic Table II, or
+MILP Table V in those views. The forecast and replay views export new results.
+Press `Esc` to exit the presentation layout.
 
 ## Paper versions
 

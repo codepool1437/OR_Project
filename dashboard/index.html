@@ -4,66 +4,51 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f4eb">
-  <title>QueueLab | Scheduling research dashboard</title>
+  <title>Scheduling experiments</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23182e29'/%3E%3Cpath d='M8 23v-6m8 6V8m8 15V13' stroke='%23def38a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="i-mark" viewBox="0 0 24 24"><path d="M5 19v-6m7 6V5m7 14V9"/></symbol>
     <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 17l5-5 4 3 7-9m-4 0h4v4M3 21h18"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
     <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 6h7m4 0h7M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7V5Z"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></symbol>
-    <symbol id="i-paper" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Zm0 0v5h5M8 13h8m-8 4h6"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
     <symbol id="i-screen" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4m0 8v4h-4M4 16v4h4m2-8h4"/></symbol>
-    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
-    <symbol id="i-external" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m-.5-8H5v14h14v-5.5"/></symbol>
-    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
   </svg>
   <a class="skip" href="#view">Skip to results</a>
   <div class="workspace">
     <aside class="sidebar" aria-label="Workspace sidebar">
-      <a class="brand" href="#capacity">
-        <span class="brand-icon"><svg aria-hidden="true"><use href="#i-mark"/></svg></span>
-        <span><strong>QueueLab</strong><small>Operations research</small></span>
-      </a>
       <nav class="navigation" aria-label="Dashboard views">
         <div class="nav-section">
           <span class="nav-label">Experiment results</span>
           <a href="#capacity" data-view="capacity"><svg aria-hidden="true"><use href="#i-pulse"/></svg>Capacity sweep</a>
           <a href="#synthetic" data-view="synthetic"><svg aria-hidden="true"><use href="#i-layers"/></svg>Synthetic study</a>
           <a href="#milp" data-view="milp"><svg aria-hidden="true"><use href="#i-target"/></svg>MILP benchmark</a>
-          <a href="#mechanisms" data-view="mechanisms"><svg aria-hidden="true"><use href="#i-sliders"/></svg>Forecast &amp; ablations</a>
+          <a href="#forecast" data-view="forecast"><svg aria-hidden="true"><use href="#i-sliders"/></svg>Traffic forecasting</a>
         </div>
         <div class="nav-section">
           <span class="nav-label">Explore</span>
           <a href="#live" data-view="live"><svg aria-hidden="true"><use href="#i-play"/></svg>Live simulator</a>
-          <a href="#alignment" data-view="alignment"><svg aria-hidden="true"><use href="#i-paper"/></svg>Paper alignment</a>
         </div>
       </nav>
-      <div class="sidebar-footer">
-        <span class="status-pin" aria-hidden="true"></span>
-        <div><strong id="connection">Loading results</strong><span>Local scheduling workspace</span></div>
-      </div>
     </aside>
     <div class="work-area">
       <header class="topline">
-        <div class="breadcrumb"><span>Research workspace</span><span aria-hidden="true">/</span><strong id="crumb">Capacity sweep</strong></div>
+        <div class="breadcrumb"><strong id="crumb">Capacity sweep</strong></div>
         <div class="top-actions">
-          <a id="export" class="button secondary" hidden><svg aria-hidden="true"><use href="#i-download"/></svg><span>Export CSV</span></a>
+          <button id="export" class="button secondary" type="button" hidden><svg aria-hidden="true"><use href="#i-download"/></svg><span>Export CSV</span></button>
           <button id="present" class="button secondary" type="button" aria-pressed="false" title="Toggle presentation layout"><svg aria-hidden="true"><use href="#i-screen"/></svg><span>Presentation</span></button>
         </div>
       </header>
       <main id="view" tabindex="-1" aria-busy="true">
-        <div class="loading"><span class="spinner" aria-hidden="true"></span> Loading saved experiment results&hellip;</div>
+        <div class="loading" role="status"><span class="spinner" aria-hidden="true"></span> Loading finalized paper results&hellip;</div>
       </main>
-      <footer class="page-footer"><span>QueueLab &middot; Gateway scheduling study</span><span>Simulation, not production telemetry</span></footer>
+      <footer class="page-footer">Simulation, not production telemetry</footer>
     </div>
   </div>
   <noscript><p class="no-script">Enable JavaScript to use the interactive dashboard.</p></noscript>

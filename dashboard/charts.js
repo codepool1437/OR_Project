@@ -20,7 +20,7 @@ function chartColor(value) {
 }
 
 export function lineChart({
-  series, xValues, selected = null, xLabel = "Workers", format = formatNumber,
+  series, xValues, selected = null, xLabel = "Workers", format = formatNumber, tickFormat = format,
   title = "Capacity by workers", min, max,
 }) {
   const xs = [...new Set(xValues.filter(Number.isFinite))];
@@ -50,7 +50,7 @@ export function lineChart({
   const bottom = height - 59;
   const ticks = Array.from({ length: 5 }, (_, index) => {
     const value = index === 4 ? high : low + (high - low) * index / 4;
-    return { value, label: String(format(value)) };
+    return { value, label: String(tickFormat(value)) };
   });
   const left = clamp(Math.max(...ticks.map(({ label }) => label.length)) * 9 + 13, 54, 144);
   const xAt = (index) => left + (right - left) * (xs.length <= 1 ? 0.5 : index / (xs.length - 1));

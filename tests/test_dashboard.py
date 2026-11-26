@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from src.dashboard import DashboardHandler
 from src.experiments import POLICY_SPECS, _train_synthetic_model, evaluate_schedule
+from src.finalized_paper_dashboard import run_paper_study
+from src.finalized_paper_scheduler import PAPER_POLICIES
 from src.parallel import schedule_parallel
 from src.scenarios import SCENARIOS, generate_scenario
 
@@ -93,6 +95,35 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(archive["synthetic"]), 5)
         self.assertEqual(len(archive["trace"]), 30)
         self.assertEqual(archive["paired"]["seed_count"], 30)
+
+    def test_paper_views_use_the_finalized_snapshot_only(self) -> None:
+        status, _, html = self.get("/")
+        self.assertEqual(status, 200)
+        for text in (b"queuelab", b"operations research", b"paper alignment", b"evidence loaded", b"local scheduling workspace"):
+            self.assertNotIn(text, html.lower())
+        paper = self.get_json("/api/paper-evidence")
+        archive = self.get_json("/api/submitted")
+        self.assertEqual({key: paper[key] for key in archive}, archive)
+        self.assertEqual(paper["policies"], list(PAPER_POLICIES))
+        self.assertEqual(len(paper["scenarios"]), 7)
+        self.assertEqual([round(row["sla_violation_rate"] * 100, 3) for row in paper["trace"] if row["workers"] == 2],
+                         [41.791, 36.086, 37.472, 34.565, 34.565])
+
+    def test_paper_replay_uses_the_paper_method_and_five_policies(self) -> None:
+        run = self.get_json("/api/paper-run?study=synthetic&scenario=table-ii&forecast=1")
+        rows = run_paper_study("synthetic", {"scenario": "table-ii", "forecast": "1"})["rows"]
+        self.assertEqual(run["rows"], rows)
+        self.assertEqual([entry["policy"] for entry in run["timeline"]], list(PAPER_POLICIES))
+        self.assertEqual((run["count"], run["seed"], run["workers"], run["forecast"]), (1000, 42, 1, True))
+        for row, entry in zip(rows, run["timeline"]):
+            events = entry["events"]
+            self.assertCountEqual((event["id"] for event in events), range(run["count"]))
+            self.assertEqual(sum(event["late"] for event in events) / run["count"], row["sla_violation_rate"])
+            self.assertTrue(all(before["end"] <= after["start"] for before, after in zip(events, events[1:])))
+        self.assertEqual(run["duration"], max(track["events"][-1]["end"] for track in run["timeline"]))
+        for query in ("study=sensitivity", "study=synthetic&scenario=random_burst", "study=milp&workers=2", "study=forecast&study=milp"):
+            with self.subTest(query=query):
+                self.get_error(f"/api/paper-run?{query}", 400)
 
     def test_missing_evidence_reports_error_instead_of_fallback(self) -> None:
         with TemporaryDirectory() as folder, patch.object(QuietHandler, "root", Path(folder).resolve()):

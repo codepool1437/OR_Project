@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f0e6">
+  <title>Gateway Scheduling | Finalized Paper Notebook</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23182438'/%3E%3Cpath d='M8 10h16M8 16h12M8 22h7' stroke='%23f5f0e6' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/finalized_paper.css">
+  <script src="/finalized_paper.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to study</a>
+  <header class="site-header">
+    <div class="shell masthead">
+      <div class="publication">
+        <span class="publication-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div>
+          <strong>Research Notebook</strong>
+          <span>Operations Research</span>
+        </div>
+      </div>
+      <a class="button pdf-link" href="/paper.pdf">Read finalized PDF <span aria-hidden="true">&#8599;</span></a>
+    </div>
+  </header>
+
+  <main class="shell" id="content" tabindex="-1">
+    <header class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow hero-kicker">Gateway scheduling &nbsp;/&nbsp; Finalized paper</p>
+        <h1>Predictive EDF+DRR <span>Scheduling</span></h1>
+        <p class="hero-deck">For fair, SLA-aware multi-tier API gateways</p>
+        <p class="authors">Jaydip Chavan, Kaushal Borude, Devanshu Nirmal, and Anuj Khaire</p>
+      </div>
+      <aside class="snapshot" aria-label="Archived GenTD26 result at two workers">
+        <p class="eyebrow">Table III &middot; GenTD26 &middot; 2 workers</p>
+        <p class="snapshot-rate" id="snapshot-rate">&hellip;</p>
+        <p class="snapshot-label">SLA violation rate</p>
+        <p class="snapshot-note">Static and Predictive EDF+DRR tie in the archived two-worker sweep.</p>
+      </aside>
+    </header>
+
+    <nav class="contents" aria-label="Notebook sections">
+      <span class="eyebrow">Contents</span>
+      <a href="#design">Study design</a>
+      <a href="#synthetic">Synthetic</a>
+      <a href="#trace">GenTD26</a>
+      <a href="#paired">Paired seeds</a>
+      <a href="#milp">MILP</a>
+      <a href="#forecast">Forecasting</a>
+      <a href="#hypotheses">Hypotheses</a>
+    </nav>
+    <p class="reading-note"><strong>How to read this notebook.</strong> <b>Finalized PDF</b> labels archived results. A <b>Paper method / new run</b> uses Equation (3) for adaptive quanta and enforces per-tier deficit accounting. It is not an archival replay.</p>
+    <div class="archive-message" id="archive-message">
+      <p id="archive-status" role="status">Loading finalized paper evidence&hellip;</p>
+      <button class="button" id="archive-retry" type="button" hidden>Retry loading evidence</button>
+    </div>
+    <noscript><p class="archive-message error">Enable JavaScript to load the archived evidence and run experiments.</p></noscript>
+
+    <section class="study" id="design" aria-labelledby="design-title">
+      <header class="study-heading">
+        <span class="study-number" aria-hidden="true">01</span>
+        <div>
+          <p class="eyebrow">Table I</p>
+          <h2 id="design-title">Study design</h2>
+          <p>Identical workers serve one request at a time without preemption.</p>
+        </div>
+      </header>
+      <div class="study-split">
+        <div class="paper-panel">
+          <header class="panel-heading"><h3>Tier parameters</h3></header>
+          <div class="table-scroll" role="region" aria-label="Table I tier parameters" tabindex="0">
+            <table>
+              <caption class="visually-hidden">Experimental parameters by request tier</caption>
+              <thead><tr><th scope="col">Parameter</th><th scope="col">VIP</th><th scope="col">Premium</th><th scope="col">Free</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">GenTD26 tier assignment target</th><td>20%</td><td>30%</td><td>50%</td></tr>
+                <tr><th scope="row">Deadline (multiple of service time)</th><td>2&times;</td><td>4&times;</td><td>8&times;</td></tr>
+                <tr><th scope="row">Penalty weight</th><td>10</td><td>4</td><td>1</td></tr>
+                <tr><th scope="row">DRR quantum (service-time units)</th><td>0.60</td><td>0.30</td><td>0.15</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="footnote">The tier percentages are hash-bucket allocation targets, not observed request proportions. Tier, deadline, and penalty fields are modeling assumptions.</p>
+        </div>
+        <aside class="setup" aria-labelledby="setup-title">
+          <h3 class="eyebrow" id="setup-title">Evaluation setup</h3>
+          <dl>
+            <div><dt>Workers</dt><dd>1, 2, 4, 8, 16, 32</dd></div>
+            <div><dt>Synthetic</dt><dd>1,000 requests &middot; seed 42 &middot; 5 req/s</dd></div>
+            <div><dt>GenTD26</dt><dd>24,522 offered &middot; 1,750,000 s horizon</dd></div>
+            <div><dt>Paired study</dt><dd>30 seeds &middot; 1,000 requests &middot; 20 req/s &middot; 20 s horizon</dd></div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <section class="study" id="synthetic" aria-labelledby="synthetic-title">
+      <header class="study-heading">
+        <span class="study-number" aria-hidden="true">02</span>
+        <div>
+          <p class="eyebrow">Table II</p>
+          <h2 id="synthetic-title">Synthetic workload</h2>
+          <p>1,000 requests, seed 42, 5 req/s, one worker.</p>
+        </div>
+      </header>
+      <div class="study-split">
+        <div class="paper-panel">
+          <header class="panel-heading panel-heading-inline"><h3>Policy comparison</h3><span class="tag archive-tag">Finalized PDF</span></header>
+          <div id="synthetic-archive"></div>
+          <p class="footnote">EDF misses fewer deadlines than FIFO (10.7% vs. 18.3%) but has a longer P95 wait. The table reports one seed only; its predictive row uses the historical backlog-only rule.</p>
+        </div>
+        <form class="run-panel" id="synthetic-form" aria-labelledby="synthetic-run-title">
+          <span class="tag run-tag">Paper method / new run</span>
+          <h3 id="synthetic-run-title">Choose a workload</h3>
+          <fieldset id="synthetic-inputs" class="run-inputs" disabled>
+            <label class="field-label" for="scenario">Scenario</label>
+            <select id="scenario" name="scenario" aria-describedby="scenario-note">
+              <option value="table-ii">Table II workload</option>
+            </select>
+            <p class="field-note" id="scenario-note">1,000 requests, seed 42, 5 req/s, one worker.</p>
+            <label class="check-field"><input name="forecast" type="checkbox"> Use trained ridge forecast</label>
+          </fieldset>
+          <button class="button run-button" type="submit" aria-controls="synthetic-result" disabled>Re-run synthetic <span aria-hidden="true">&#8594;</span></button>
+          <p class="run-status" id="synthetic-status" role="status"></p>
+        </form>
+      </div>
+      <div class="paper-panel run-result" id="synthetic-result" hidden></div>
+    </section>
+
+    <section class="study" id="trace" aria-labelledby="trace-title">
+      <header class="study-heading">
+        <span class="study-number" aria-hidden="true">03</span>
+        <div>
+          <p class="eyebrow">Figure 1 &nbsp;/&nbsp; Table III</p>
+          <h2 id="trace-title">GenTD26 capacity sweep</h2>
+          <p>Alibaba request trace &middot; 24,522 offered before the 1,750,000 s cutoff.</p>
+        </div>
+      </header>
+      <div class="study-split">
+        <figure class="paper-panel capacity-figure" aria-labelledby="capacity-title">
+          <header class="panel-heading panel-heading-inline"><h3 id="capacity-title">Archived capacity sweep</h3><span class="tag archive-tag">Finalized PDF</span></header>
+          <div class="plot-controls">
+            <fieldset class="worker-picker" id="trace-workers" disabled>
+              <legend class="field-label">Workers</legend>
+              <label><input type="radio" name="workers" value="1"><span>1</span></label>
+              <label><input type="radio" name="workers" value="2" checked><span>2</span></label>
+              <label><input type="radio" name="workers" value="4"><span>4</span></label>
+              <label><input type="radio" name="workers" value="8"><span>8</span></label>
+              <label><input type="radio" name="workers" value="16"><span>16</span></label>
+              <label><input type="radio" name="workers" value="32"><span>32</span></label>
+            </fieldset>
+            <div class="metric-picker">
+              <label class="field-label" for="trace-metric">Plot metric</label>
+              <select id="trace-metric" disabled>
+                <option value="sla_violation_rate">SLA violation rate</option>
+                <option value="avg_wait">Mean wait (s)</option>
+                <option value="completion_fairness">Jain completion index</option>
+                <option value="backlog">Backlog (requests)</option>
+              </select>
+            </div>
+          </div>
+          <div class="capacity-plot" id="capacity-plot"></div>
+          <ul class="plot-legend" id="plot-legend" aria-label="Chart policies"></ul>
+          <figcaption class="footnote">Worker count doubles at each step. Static and Predictive EDF+DRR overlap in the archive.<span id="plot-scale-note"></span></figcaption>
+        </figure>
+        <form class="run-panel" id="trace-form" aria-labelledby="trace-run-title">
+          <span class="tag run-tag">Paper method / new run</span>
+          <h3 id="trace-run-title">Re-run one capacity</h3>
+          <p id="trace-selection" aria-live="polite">2 workers selected.</p>
+          <p>The archived sweep stays unchanged.</p>
+          <fieldset id="trace-inputs" class="run-inputs" disabled>
+            <label class="check-field"><input name="forecast" type="checkbox"> Use trained ridge forecast</label>
+          </fieldset>
+          <button class="button run-button" type="submit" aria-controls="trace-result" disabled>Re-run GenTD26 <span aria-hidden="true">&#8594;</span></button>
+          <p class="run-status" id="trace-status" role="status"></p>
+        </form>
+      </div>
+      <div class="paper-panel trace-detail">
+        <header class="panel-heading panel-heading-inline">
+          <h3 id="trace-table-title">Table III &middot; 2 workers</h3><span class="tag archive-tag">Finalized PDF</span>
+        </header>
+        <div id="trace-archive"></div>
+        <p class="footnote">The saved sweep used no trained forecast and its parallel dispatcher did not enforce deficit credits. The archived SLA rate divides late completions by all requests offered before cutoff. Jain&rsquo;s index can be near 1 despite unequal tier backlogs.</p>
+      </div>
+      <div class="paper-panel run-result" id="trace-result" hidden></div>
+    </section>
+
+    <section class="study" id="paired" aria-labelledby="paired-title">
+      <header class="study-heading">
+        <span class="study-number" aria-hidden="true">04</span>
+        <div>
+          <p class="eyebrow">Table IV</p>
+          <h2 id="paired-title">Paired evaluation</h2>
+          <p>Predictive minus Static EDF+DRR across 30 seeds. Negative deltas favor Predictive.</p>
+        </div>
+      </header>
+      <div class="study-split">
+        <div class="paper-panel">
+          <header class="panel-heading panel-heading-inline"><h3>Mean deltas and 95% intervals</h3><span class="tag archive-tag">Finalized PDF</span></header>
+          <div id="paired-archive"></div>
+          <p class="footnote">The archived forecast was fitted on each evaluation batch. This is not held-out evidence.</p>
+        </div>
+        <form class="run-panel" id="paired-form" aria-labelledby="paired-run-title">
+          <span class="tag run-tag">Paper method / new run</span>
+          <h3 id="paired-run-title">Pair 30 new runs</h3>
+          <p>Uses independent forecast training and time-scaled periodic mixed-tier bursts at a nominal mean of 20 req/s.</p>
+          <button class="button run-button" type="submit" aria-controls="paired-result">Re-run paired study <span aria-hidden="true">&#8594;</span></button>
+          <p class="run-status" id="paired-status" role="status"></p>
+        </form>
+      </div>
+      <div class="paper-panel run-result" id="paired-result" hidden></div>
+    </section>
+
+    <section class="study" id="milp" aria-labelledby="milp-title">
+      <header class="study-heading">
+        <span class="study-number" aria-hidden="true">05</span>
+        <div>
+          <p class="eyebrow">Table V</p>
+          <h2 id="milp-title">Single-server MILP reference</h2>
+          <p>A 20-request offline reference for penalty-weighted tardiness.</p>
+        </div>
+      </header>
+      <div class="study-split">
+        <div class="paper-panel">
+          <header class="panel-heading panel-heading-inline"><h3>Heuristics vs. offline reference</h3><span class="tag archive-tag">Finalized PDF</span></header>
+          <div id="milp-archive"></div>
+          <p class="footnote">A sanity check, not a policy ranking: zero tardiness doesn&rsquo;t imply equal waits, and percentage gaps are undefined when the optimum is zero.</p>
+        </div>
+        <form class="run-panel" id="milp-form" aria-labelledby="milp-run-title">
+          <span class="tag run-tag">Paper method / new run</span>
+          <h3 id="milp-run-title">Solve a small batch</h3>
+          <p>20 requests, seed 42, one worker. The MILP minimizes weighted tardiness, not waiting time.</p>
+          <button class="button run-button" type="submit" aria-controls="milp-result">Re-run MILP <span aria-hidden="true">&#8594;</span></button>
+          <p class="run-status" id="milp-status" role="status"></p>
+        </form>
+      </div>
+      <div class="paper-panel run-result" id="milp-result" hidden></div>
+    </section>
+
+    <section class="study" id="forecast" aria-labelledby="forecast-title">
+      <header class="study-heading">
+        <span class="study-number" aria-hidden="true">06</span>
+        <div>
+          <p class="eyebrow">Section IV</p>
+          <h2 id="forecast-title">Ridge traffic forecasting</h2>
+          <p>Recent counts, trend, and cyclical time features predict next-window demand by tier.</p>
+        </div>
+      </header>
+      <div class="study-split">
+        <div class="paper-panel forecast-notes">
+          <header class="panel-heading"><h3>Chronological evaluation</h3></header>
+          <p>Train, validation, and test windows are ordered in time. Each sample covers one tier in one window. MAE and RMSE measure count error; precision, recall, and F1 measure spike detection.</p>
+          <p class="footnote">Section IV describes these metrics but provides no published numeric scores.</p>
+        </div>
+        <form class="run-panel" id="forecast-form" aria-labelledby="forecast-run-title">
+          <span class="tag run-tag">Paper method / new run</span>
+          <h3 id="forecast-run-title">Evaluate on GenTD26</h3>
+          <p>Compute the ridge forecast metrics on the trace.</p>
+          <button class="button run-button" type="submit" aria-controls="forecast-result">Compute forecast metrics <span aria-hidden="true">&#8594;</span></button>
+          <p class="run-status" id="forecast-status" role="status"></p>
+        </form>
+      </div>
+      <div class="paper-panel run-result" id="forecast-result" hidden></div>
+    </section>
+
+    <section class="study" id="hypotheses" aria-labelledby="hypotheses-title">
+      <header class="study-heading">
+        <span class="study-number" aria-hidden="true">07</span>
+        <div>
+          <p class="eyebrow">Table VI</p>
+          <h2 id="hypotheses-title">Hypotheses and evidence</h2>
+          <p>The paper's reported assessments, not grades for the new runs.</p>
+        </div>
+      </header>
+      <div class="paper-panel">
+        <header class="panel-heading panel-heading-inline"><h3>Reported findings</h3><span class="tag archive-tag">Finalized PDF</span></header>
+        <div class="table-scroll" role="region" aria-label="Published hypothesis assessments" tabindex="0">
+          <table class="hypothesis-table">
+            <caption class="visually-hidden">Table VI: hypotheses and evidence</caption>
+            <thead><tr><th scope="col">Hypothesis</th><th scope="col">Evidence discussed</th><th scope="col">Paper status</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">H1 &middot; EDF lowers deadline misses</th><td>10.7% vs. 18.3% in the synthetic batch; 36.086% vs. 41.791% on GenTD26 at two workers.</td><td>Supported</td></tr>
+              <tr><th scope="row">H2 &middot; DRR balances tier completion</th><td>Jain is 0.999970 for DRR vs. 0.999997 for EDF at two workers.</td><td>Not shown</td></tr>
+              <tr><th scope="row">H3 &middot; Static hybrid improves the SLA/fairness trade-off</th><td>Fewer misses than EDF on the two-worker trace, more in the synthetic batch, and near-equal completion fairness.</td><td>Partial</td></tr>
+              <tr><th scope="row">H4 &middot; Differences are largest near capacity</th><td>Policy differences are largest at one to two workers in the archived trace sweep.</td><td>Supported</td></tr>
+              <tr><th scope="row">H5 &middot; Forecasting helps predictable surges</th><td>The archived wait interval excludes zero; the SLA interval includes zero.</td><td>Partial</td></tr>
+              <tr><th scope="row">H6 &middot; Little benefit from forecasting in other cases</th><td>The archived hybrids tie at two workers, and the curves converge as capacity increases.</td><td>Supported</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="footnote">The GenTD26 archive did not use a trained model, so the tie alone does not test forecast benefit. The archived paired result is in-sample.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell site-footer">
+    <span>Research Notebook &middot; Gateway Scheduling</span>
+    <a href="/paper.pdf">Finalized research paper (PDF)</a>
+  </footer>
+</body>
+</html>

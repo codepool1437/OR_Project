@@ -3,64 +3,54 @@ import { barChart, intervalChart, lineChart, mountTimeline } from "/charts.js";
 const $ = (selector, root = document) => root.querySelector(selector);
 const view = $("#view");
 const reference = "EDF+DRR";
-const dynamic = "Dynamic EDF+DRR";
-const forecast = "Predictive EDF+DRR (forecast)";
-const proxy = "Predictive EDF+DRR (backlog proxy)";
-const mainPolicies = ["FIFO", "EDF", "DRR", reference, "ATC", forecast, dynamic];
+const predictive = "Predictive EDF+DRR";
+const optimum = "MILP (ground truth)";
 const tiers = { VIP: "#f5b567", Premium: "#598df5", Free: "#109c82" };
 
 const routeLabels = {
   capacity: "Capacity sweep", synthetic: "Synthetic study", milp: "MILP benchmark",
-  mechanisms: "Forecast & ablations", live: "Live simulator", alignment: "Paper alignment",
-};
-const names = {
-  [forecast]: "Predictive (forecast)", [proxy]: "Predictive (proxy)",
-  "Dynamic EDF+DRR (aggressive quanta only)": "Aggressive quanta only",
-  "Dynamic EDF+DRR (deferral only)": "Deferral only",
+  forecast: "Traffic forecasting", live: "Live simulator",
 };
 const palette = {
   FIFO: ["#697d74", "#9aada4"], EDF: ["#2670ab", "#91bfff"], DRR: ["#997342", "#d3ab76"],
-  [reference]: ["#247a6b", "#60cdb9"], ATC: ["#ad5731", "#ffad81"],
-  [forecast]: ["#775ba7", "#c4a8ec"], [dynamic]: ["#518331", "#ddf28b"],
-  [proxy]: ["#6e6699", "#b2a9dc"], "Dynamic EDF+DRR (deferral only)": ["#2c908b", "#81e0d9"],
-  "Dynamic EDF+DRR (aggressive quanta only)": ["#9c5577", "#ecacc7"],
+  [reference]: ["#247a6b", "#60cdb9"], [predictive]: ["#518331", "#ddf28b"],
+  [optimum]: ["#775ba7", "#c4a8ec"],
 };
 
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const number = (value, digits = 0) => Number.isFinite(value) ? value.toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits }) : "N/A";
 const seconds = value => number(value, Math.abs(value) < 10 ? 2 : Math.abs(value) < 1000 ? 1 : 0);
-const percent = (value, digits = 2) => `${number(100 * value, digits)}%`;
+const percent = (value, digits = 3) => Number.isFinite(value) ? `${number(100 * value, digits)}%` : "N/A";
 const sign = (value, format) => `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${format(Math.abs(value))}`;
-const scenarioName = key => key.replace(/^synthetic_/, "").replace(/_/g, " ").replace(/^./, char => char.toUpperCase());
-const policyName = name => names[name] ?? name;
+const scenarioName = key => ({ "table-ii": "Table II workload", normal: "Normal traffic", overload: "Sustained overload", free_spike: "Free-tier spike", mixed_burst: "Mixed-tier burst" })[key]
+  ?? key.replace(/_/g, " ").replace(/^vip/, "VIP").replace(/^./, char => char.toUpperCase());
+const policyName = name => name === reference ? "Static EDF+DRR" : name === optimum ? "MILP" : name;
+const workerName = workers => `${workers} worker${workers === 1 ? "" : "s"}`;
 const color = (name, dark = false) => (palette[name] ?? ["#637d73", "#b7c7bf"])[dark ? 1 : 0];
 const dot = hue => `<i class="dot" style="--dot:${hue}" aria-hidden="true"></i>`;
 const policy = name => `<span class="policy" title="${esc(name)}">${dot(color(name))}${esc(policyName(name))}</span>`;
 const unique = items => [...new Set(items)];
 
 const metrics = {
-  sla_violation_rate: { label: "SLA violation rate", short: "SLA misses", format: percent, delta: v => `${sign(v * 100, n => number(n, 2))} pp`, max: 1 },
-  avg_wait: { label: "Mean waiting time (s)", short: "Mean wait (s)", format: seconds },
-  p95_wait: { label: "P95 waiting time (s)", short: "P95 wait (s)", format: seconds },
+  sla_violation_rate: { label: "SLA violation rate", short: "SLA misses", format: percent, max: 1 },
+  avg_wait: { label: "Mean waiting time (s)", short: "Mean wait (s)", format: v => number(v, 4), axis: seconds },
+  p95_wait: { label: "P95 waiting time (s)", short: "P95 wait (s)", format: v => number(v, 4), axis: seconds },
   weighted_tardiness: { label: "Weighted tardiness (s)", short: "W. tardiness (s)", format: seconds },
-  weighted_tardiness_per_request: { label: "Weighted tardiness per request (s)", short: "W. tardiness / req (s)", format: seconds },
-  ontime_fairness: { label: "On-time fairness (Jain)", short: "On-time fairness", format: v => number(v, 4), max: 1, higher: true },
   completion_fairness: { label: "Completion fairness (Jain)", short: "Completion fairness", format: v => number(v, 6), max: 1, higher: true },
-  backlog: { label: "Unfinished at cutoff", short: "Cutoff backlog", format: v => number(v, Number.isInteger(v) ? 0 : 1) },
+  backlog: { label: "Unfinished at cutoff", short: "Cutoff backlog", format: v => number(v) },
+  completed: { label: "Completed requests", short: "Completed", format: v => number(v), higher: true },
 };
-const scoreboard = ["sla_violation_rate", "avg_wait", "p95_wait", "weighted_tardiness", "ontime_fairness", "backlog"];
+const traceFields = ["sla_violation_rate", "avg_wait", "completion_fairness", "backlog"];
+const syntheticFields = ["sla_violation_rate", "avg_wait", "p95_wait", "completion_fairness"];
+const forecastFields = [["mae", "MAE"], ["rmse", "RMSE"], ["precision", "Spike precision"], ["recall", "Spike recall"], ["f1", "Spike F1"]];
+const experiment = () => ({ run: null, busy: false, error: "" });
 const state = {
-  page: "capacity", worker: 2, traceMetric: "sla_violation_rate", traceHidden: new Set(), traceAblations: false,
-  scenario: "overload", synthMetric: "sla_violation_rate", synthRef: reference, synthAblations: false,
-  size: 10, machines: 1, instance: "", gap: "gap_vs_milp",
-  mechanisms: "forecast", forecastWorkload: "gentd26", split: "test", forecastMetric: "mae", sensitivity: "defer_limit_s",
-  archiveWorkers: 2,
-  live: { options: { scenario: "overload", count: 300, seed: 3, workers: 1 }, run: null, busy: false, error: "", metric: "sla_violation_rate", first: reference, second: dynamic, speed: 1, window: 0, time: 0 },
+  page: "capacity", worker: 2, traceMetric: "sla_violation_rate", traceHidden: new Set(),
+  synthMetric: "sla_violation_rate", milpMetric: "avg_wait", milp: experiment(), forecast: experiment(), forecastMetric: "mae",
+  live: { ...experiment(), options: { scenario: "table-ii", forecast: "0" }, metric: "sla_violation_rate", first: reference, second: predictive, speed: 1, window: 0, time: 0 },
 };
 let evidence;
-let submitted;
-let submittedError = "";
 let timeline;
 let animation;
 let lastTick;
@@ -77,219 +67,188 @@ function segments(key, label, options, selected) {
     return `<button type="button" data-segment="${key}" data-value="${esc(value)}" aria-pressed="${value === selected}">${esc(text)}</button>`;
   }).join("")}</div>`;
 }
-function toggle(id, label, checked) {
-  return `<label class="check"><input id="${id}" type="checkbox" ${checked ? "checked" : ""}>${esc(label)}</label>`;
-}
 function hero(eyebrow, title, description, source, detail, variant = "") {
   return `<section class="hero"><div><div class="eyebrow">${esc(eyebrow)}</div><h1>${esc(title)}</h1><p>${esc(description)}</p></div>
     <div class="hero-side"><span class="source ${variant}">${esc(source)}</span><span class="table-meta">${esc(detail)}</span></div></section>`;
 }
-function kpi(label, value, detail, accent = false, tone = "") {
-  return `<div class="kpi ${accent ? "feature" : ""}"><span class="kpi-label">${esc(label)}</span><strong>${esc(value)}</strong><small class="${tone}">${esc(detail)}</small></div>`;
+function kpi(label, value, detail, accent = false) {
+  return `<div class="kpi ${accent ? "feature" : ""}"><span class="kpi-label">${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></div>`;
 }
 function panel(title, subtitle, content, className = "", kicker = "") {
   return `<section class="panel ${className}"><div class="panel-title"><div>${kicker ? `<div class="eyebrow">${esc(kicker)}</div>` : ""}<h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div></div>${content}</section>`;
 }
-function sourceLink(key, label = evidence.sources[key]) {
-  return `<a href="/api/download?source=${key}" download>${esc(label)}</a>`;
-}
+const paperLink = `<a href="/paper/submitted.pdf" target="_blank" rel="noopener">Finalized paper (PDF)</a>`;
+const metricOptions = fields => fields.map(key => [key, metrics[key].label]);
 function gridTable(head, rows, label) {
   return `<div class="scroller" tabindex="0" role="region" aria-label="${esc(label)}"><table aria-label="${esc(label)}"><thead><tr>${head.map(header => `<th scope="col">${esc(header)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr${row.highlight ? ' class="highlight"' : ""}><th scope="row">${row.name}</th>${row.cells.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
-function metricTable(rows, fields, label) {
+function metricTable(rows, fields, label, formats = {}) {
   const best = fields.map(key => (metrics[key].higher ? Math.max : Math.min)(...rows.map(row => row[key])));
   return gridTable(["Policy", ...fields.map(key => metrics[key].short)], rows.map(row => ({
-    name: policy(row.policy), highlight: row.policy === dynamic,
-    cells: fields.map((key, i) => row[key] === best[i] ? `<strong class="best">${metrics[key].format(row[key])}</strong>` : metrics[key].format(row[key])),
+    name: policy(row.policy), highlight: row.policy === predictive,
+    cells: fields.map((key, i) => {
+      const value = (formats[key] ?? metrics[key].format)(row[key]);
+      return row[key] === best[i] ? `<strong class="best">${value}</strong>` : value;
+    }),
   })), label);
 }
-function tierTable(rows) {
+function tierTable(rows, backlog = false) {
   return gridTable(["Policy", ...Object.keys(tiers)], rows.map(row => ({
-    name: policy(row.policy), highlight: row.policy === dynamic,
-    cells: Object.keys(tiers).map(tier => percent(row[`${tier}_violation_rate`])),
-  })), "SLA violation rate by tier");
+    name: policy(row.policy), highlight: row.policy === predictive,
+    cells: Object.keys(tiers).map(tier => backlog ? number(row[`${tier}_backlog`]) : percent(row.per_tier_sla_violation_rate[tier])),
+  })), backlog ? "Backlog by tier" : "SLA violation rate by tier");
 }
-function pickPolicies(rows, expanded) {
-  return (expanded ? evidence.policies : mainPolicies).flatMap(name => rows.filter(row => row.policy === name));
-}
-function rankedBars(rows, metric) {
+function rankedBars(rows, metric, format) {
   const meta = metrics[metric];
   return barChart({
     rows: [...rows].sort((a, b) => (a[metric] - b[metric]) * (meta.higher ? -1 : 1))
       .map(row => ({ label: policyName(row.policy), color: color(row.policy), value: row[metric] })),
-    title: meta.label, format: meta.format, max: meta.max,
+    title: meta.label, format: format ?? meta.format, max: meta.max,
   });
 }
-function pairPanel(rows, metric, baseline, subtitle) {
-  if (!rows.length) return panel("Paired differences", subtitle, `<p class="panel-note">No paired rows are available for this configuration.</p>`);
-  const meta = metrics[metric];
-  const format = meta.delta ?? (v => sign(v, meta.format));
-  return panel(`Paired vs. ${baseline}`, subtitle, intervalChart({
-    title: `Paired differences from ${baseline}`, format,
-    rows: rows.map(row => ({ label: policyName(row.policy), color: color(row.policy), value: row.mean_delta, low: row.ci_low, high: row.ci_high })),
-  }) + `<details class="paired-detail"><summary>Exact intervals and win counts</summary>${gridTable(["Policy", "Mean", "95% interval", "W / L / T", "Verdict"], rows.map(row => ({
-    name: policy(row.policy), cells: [format(row.mean_delta), `${format(row.ci_low)} to ${format(row.ci_high)}`, `${row.wins} / ${row.losses} / ${row.ties}`, esc(row.verdict)],
-  })), "Paired confidence intervals")}</details>`);
+function pairPanel(paired) {
+  // Use separate scales: waiting deltas are in seconds and SLA deltas are fractions.
+  const stats = [
+    ["Mean wait (s)", paired.average_waiting_time_delta], ["SLA rate (fraction)", paired.sla_violation_rate_delta],
+  ];
+  const format = value => sign(value, v => number(v, 4));
+  return panel("Predictive vs. Static", `${paired.seed_count} paired seeds, 20 requests/s, 20 s cutoff. Negative favors Predictive.`, stats.map(([label, { mean, wins, "95_percent_ci": [low, high] }]) => `
+    <div class="paired-interval"><h3>${label}</h3>${intervalChart({
+      title: `${label} paired difference`, format,
+      rows: [{ label: `${wins}/${paired.seed_count} wins`, color: color(predictive), value: mean, low, high }],
+    })}</div>`).join("") + `<p class="panel-note">The 95% interval excludes zero for waiting time, but not for SLA violations. The archived forecaster was fit on the evaluation batches.</p>`, "", "Table IV / Finalized paper");
 }
 
 function capacity() {
   const all = evidence.trace;
   const workers = unique(all.map(row => row.workers)).sort((a, b) => a - b);
-  if (!workers.includes(state.worker)) state.worker = workers[0];
-  const rows = pickPolicies(all.filter(row => row.workers === state.worker), state.traceAblations);
-  const workerLabel = `${state.worker} worker${state.worker === 1 ? "" : "s"}`;
-  const lookup = name => rows.find(row => row.policy === name);
-  const chosen = lookup(dynamic);
-  const delta = chosen.sla_violation_rate - lookup(reference).sla_violation_rate;
-  const best = [...rows].sort((a, b) => a.weighted_tardiness_per_request - b.weighted_tardiness_per_request)[0];
+  const rows = all.filter(row => row.workers === state.worker);
+  const workerLabel = workerName(state.worker);
+  const chosen = rows.find(row => row.policy === predictive);
+  const baseline = rows.find(row => row.policy === reference);
+  const best = Math.min(...rows.map(row => row.backlog));
+  const leaders = rows.filter(row => row.backlog === best);
   const metric = metrics[state.traceMetric];
-  const panels = rows.map(row => row.policy);
+  const panels = evidence.policies;
   const series = panels.filter(name => !state.traceHidden.has(name)).map(name => ({
-    label: policyName(name), color: color(name, true), dashed: name === forecast,
+    label: policyName(name), color: color(name, true), dashed: name === predictive,
     points: all.filter(row => row.policy === name).map(row => ({ x: row.workers, value: row[state.traceMetric] })),
   }));
   const legend = `<ul class="legend" aria-label="Toggle plot series">${panels.map(name => `<li><button type="button" data-series="${esc(name)}" aria-pressed="${!state.traceHidden.has(name)}">${dot(color(name, true))}${esc(policyName(name))}</button></li>`).join("")}</ul>`;
-  const values = all.filter(row => panels.includes(row.policy)).map(row => row[state.traceMetric]);
-  const min = metric.higher ? Math.max(0, Math.min(...values) - Math.max(.00001, (1 - Math.min(...values)) * .1)) : 0;
-  const chart = series.length ? lineChart({ series, xValues: workers, selected: state.worker, format: metric.format, title: `${metric.label} across GenTD26 worker counts`, min, max: metric.max }) : `<p class="panel-note">Select a legend entry to show its series.</p>`;
-  const paired = evidence.tracePaired.filter(row => row.workers === state.worker && row.reference === reference && row.metric === "sla_violation_rate" && ["ATC", forecast, dynamic].includes(row.policy));
-  const tied = rows.filter(row => Math.abs(row.weighted_tardiness_per_request - best.weighted_tardiness_per_request) < 1e-9).length;
-  return hero("01 / Real trace replay", "Capacity sweep", "One arrival trace, identical workloads across policies. Change worker capacity or the objective to see where the scheduling decision matters.", "Saved experiment", `Alibaba GenTD26 / ${workers.length} worker counts`) +
+  const lowest = Math.min(...all.map(row => row[state.traceMetric]));
+  const min = metric.higher ? Math.max(0, lowest - Math.max(.00001, (1 - lowest) * .1)) : 0;
+  const chart = series.length ? lineChart({ series, xValues: workers, selected: state.worker, format: metric.format, tickFormat: metric.axis, title: `${metric.label} across GenTD26 worker counts`, min, max: metric.max }) : `<p class="panel-note">Select a legend entry to show its series.</p>`;
+  return hero("01 / GenTD26 trace replay", "Capacity sweep", "Explore the five policies in the finalized paper across six worker capacities. Select a metric or worker count to inspect the experiment.", "Finalized PDF", "Figure 1 / Table III") +
     `<div class="kpis">
-      ${kpi("Trace requests", number(evidence.traceRequests), `${number(chosen.offered)} offered before the backlog cutoff`)}
-      ${kpi("Dynamic SLA misses", percent(chosen.sla_violation_rate), `${metrics.sla_violation_rate.delta(delta)} vs. static EDF+DRR`, true, delta < 0 ? "good" : delta > 0 ? "bad" : "")}
-      ${kpi("Lowest W. tardiness / req", `${seconds(best.weighted_tardiness_per_request)} s`, tied > 1 ? `${tied} policies tied among those shown` : `${policyName(best.policy)} at ${workerLabel}`)}
-      ${kpi("Dynamic on-time fairness", number(chosen.ontime_fairness, 4), "Jain index across modeled VIP, Premium and Free tiers")}
+      ${kpi("Offered requests", number(chosen.offered), `Arrivals before ${number(chosen.horizon_s)} s`)}
+      ${kpi("Predictive SLA misses", percent(chosen.sla_violation_rate), chosen.sla_violation_rate === baseline.sla_violation_rate ? "Tied with Static EDF+DRR" : `${percent(baseline.sla_violation_rate)} for Static EDF+DRR`, true)}
+      ${kpi("Lowest cutoff backlog", number(best), leaders.length > 1 ? `${leaders.length} policies tied` : policyName(leaders[0].policy))}
+      ${kpi("Predictive completion fairness", number(chosen.completion_fairness, 6), "Jain index across VIP, Premium and Free")}
     </div>
     <div class="controls panel">
       <div class="field"><span>Workers</span>${segments("worker", "Workers", workers, state.worker)}</div>
-      ${field("traceMetric", "Metric", ["sla_violation_rate", "avg_wait", "p95_wait", "weighted_tardiness_per_request", "backlog", "ontime_fairness", "completion_fairness"].map(key => [key, metrics[key].label]), state.traceMetric)}
-      <span class="spacer"></span>${toggle("traceAblations", "Include ablations", state.traceAblations)}
+      ${field("traceMetric", "Metric", metricOptions(traceFields), state.traceMetric)}
     </div>
     <div class="split">
       ${panel(metric.label, `${metric.higher ? "Vertical scale zoomed for fairness. " : ""}Click a data point to select its worker count.`, `<div class="plot-slot">${chart}</div>${legend}`, "dark", "Across capacity")}
       ${panel(`At ${workerLabel}`, `Ranked by ${metric.short.toLowerCase()}.`, rankedBars(rows, state.traceMetric), "", "Selected capacity")}
     </div>
     <div class="stack">
-      <div class="callout"><strong>Read the metrics separately.</strong> SLA, wait, weighted tardiness and on-time fairness use all ${number(evidence.traceRequests)} scheduled requests. Backlog and completion fairness use the ${number(chosen.offered)} arrivals before ${number(chosen.horizon_s)} s. The trace provides arrival and duration; SLA tiers and deadlines are assigned for the study.</div>
-      <div class="split balanced">
-        ${panel("Tier outcomes", "A high fairness index does not mean that few requests missed their deadlines.", tierTable(rows))}
-        ${pairPanel(paired, "sla_violation_rate", reference, "Held-out chronological segments. Differences are in percentage points (pp).")}
+      <div class="callout"><strong>How to read the sweep.</strong> The SLA rate is late completions by the cutoff divided by offered requests. Tiers and deadlines are modeled. The published replay did not enable the ridge forecast or enforce parallel DRR credits, so the tie does not establish that forecasting has no effect. ${paperLink}.</div>
+      <div class="split">
+        ${panel("Capacity scorecard", "Published measures at the selected capacity.", metricTable(rows, ["completed", "backlog", "sla_violation_rate", "completion_fairness"], "GenTD26 capacity scorecard"))}
+        ${panel("Backlog by tier", "Offered requests still unfinished at the cutoff.", tierTable(rows, true))}
       </div>
-      ${panel("Capacity scorecard", "Saved replay metrics at the selected capacity.", metricTable(rows, ["sla_violation_rate", "weighted_tardiness_per_request", "avg_wait", "p95_wait", "ontime_fairness", "backlog"], "Capacity scorecard") + `<p class="panel-note">Data: ${sourceLink("trace")} and ${sourceLink("tracePaired")}.</p>`)}
     </div>`;
 }
 
 function synthetic() {
-  const rows = pickPolicies(evidence.synthetic.filter(row => row.scenario === state.scenario), state.synthAblations);
+  const rows = evidence.synthetic;
   const meta = metrics[state.synthMetric];
-  const deltas = evidence.paired.filter(row => row.scenario === state.scenario && row.reference === state.synthRef && row.metric === state.synthMetric && rows.some(r => r.policy === row.policy));
-  const dynamicRow = rows.find(row => row.policy === dynamic);
-  const staticRow = rows.find(row => row.policy === reference);
-  const tardinessDelta = dynamicRow.weighted_tardiness - staticRow.weighted_tardiness;
-  const missDelta = dynamicRow.sla_violation_rate - staticRow.sla_violation_rate;
-  return hero("02 / Controlled workloads", "Synthetic study", "Compare aggregate results on identical seeded workloads. Paired intervals are computed on the policy differences, not on independent policy means.", "Saved experiment", `${Object.keys(evidence.scenarios).length} scenarios / ${rows[0].n} paired seeds each`) +
+  const formats = { sla_violation_rate: v => percent(v, 1) };
+  const fifo = rows.find(row => row.policy === "FIFO");
+  const edf = rows.find(row => row.policy === "EDF");
+  const pred = rows.find(row => row.policy === predictive);
+  return hero("02 / Controlled workloads", "Synthetic study", "Compare the published single-seed batch and the separate 30-seed evaluation of Predictive versus Static EDF+DRR.", "Finalized PDF", "Tables II & IV") +
     `<div class="kpis">
-      ${kpi("Samples", number(rows[0].n), `${scenarioName(state.scenario)} / ${rows[0].workers} worker(s)`)}
-      ${kpi("Dynamic SLA misses", percent(dynamicRow.sla_violation_rate), `${metrics.sla_violation_rate.delta(missDelta)} vs. static`, true, missDelta < 0 ? "good" : "bad")}
-      ${kpi("Dynamic W. tardiness", `${seconds(dynamicRow.weighted_tardiness)} s`, `${sign(tardinessDelta, seconds)} s vs. static`, false, tardinessDelta < 0 ? "good" : "bad")}
-      ${kpi("Dynamic P95 wait", `${seconds(dynamicRow.p95_wait)} s`, `${sign(dynamicRow.p95_wait - staticRow.p95_wait, seconds)} s vs. static`)}
+      ${kpi("Table II workload", "1,000 requests", "Seed 42 / 5 requests/s / 1 worker")}
+      ${kpi("EDF SLA misses", percent(edf.sla_violation_rate, 1), `${percent(fifo.sla_violation_rate, 1)} for FIFO`, true)}
+      ${kpi("Predictive SLA misses", percent(pred.sla_violation_rate, 1), "Predictive used the archived backlog-only rule")}
+      ${kpi("FIFO P95 wait", `${number(fifo.p95_wait, 2)} s`, "Shortest P95 wait in this batch")}
     </div>
-    <div class="controls panel">
-      ${field("scenario", "Scenario", Object.keys(evidence.scenarios).map(key => [key, scenarioName(key)]), state.scenario)}
-      ${field("synthMetric", "Metric", ["sla_violation_rate", "weighted_tardiness", "avg_wait", "p95_wait", "ontime_fairness"].map(key => [key, metrics[key].label]), state.synthMetric)}
-      ${field("synthRef", "Paired reference", [reference, "EDF", "DRR"], state.synthRef)}
-      <span class="spacer"></span>${toggle("synthAblations", "Include ablations", state.synthAblations)}
-    </div>
+    <div class="controls panel">${field("synthMetric", "Metric", metricOptions(syntheticFields), state.synthMetric)}</div>
     <div class="split balanced">
-      ${panel(meta.label, evidence.scenarios[state.scenario], rankedBars(rows, state.synthMetric), "", "Mean over seeds")}
-      ${pairPanel(deltas, state.synthMetric, state.synthRef, `95% Student-t intervals. ${meta.higher ? "Positive" : "Negative"} is better. An interval crossing zero does not establish a difference.`)}
+      ${panel(meta.label, "Single-seed results. The SLA ranking does not imply a lower P95 wait.", rankedBars(rows, state.synthMetric, formats[state.synthMetric]), "", "Table II / Finalized paper")}
+      ${pairPanel(evidence.paired)}
+    </div>
+    ${panel("Synthetic scorecard", "All policies complete every request in the published batch, giving a Jain index of 1.000000.", metricTable(rows, syntheticFields, "Synthetic scorecard", formats))}`;
+}
+
+function runControl(study, label) {
+  const { busy, error, run } = state[study];
+  return `<form class="controls" data-run="${study}"><button id="run-${study}" type="submit" class="button primary" ${busy ? "disabled" : ""}>${icon("play")}${busy ? "Running..." : label}</button></form>
+    <p class="table-meta run-status" role="status">${busy ? "Running the paper-method experiment..." : run && !error ? "New run complete." : ""}</p>
+    ${error ? `<p class="callout error" role="alert">${esc(error)}</p>` : ""}`;
+}
+
+function benchmark() {
+  const rows = evidence.milp.map(row => ({ ...row, avg_wait: row.average_waiting_time, completion_fairness: row.fairness_index }));
+  const referenceRow = rows.find(row => row.policy === optimum);
+  const formats = { weighted_tardiness: v => number(v, 6) };
+  const fields = ["weighted_tardiness", "avg_wait", "completion_fairness"];
+  const result = state.milp.run;
+  return hero("03 / Offline reference", "MILP benchmark", "The paper compares the five online policies with a single-server optimizer on one 20-request batch. The objective is penalty-weighted tardiness, not waiting time.", "Finalized PDF", "Table V / Seed 42") +
+    `<div class="kpis">
+      ${kpi("Batch size", "20 requests", "Single server / 5 requests/s")}
+      ${kpi("MILP weighted tardiness", `${number(referenceRow.weighted_tardiness, 6)} s`, "All five online policies also reach zero", true)}
+      ${kpi("MILP mean wait", `${number(referenceRow.avg_wait, 4)} s`, "Waiting time is not the objective")}
+      ${kpi("Relative objective gap", "N/A", "The reference objective is zero")}
+    </div>
+    <div class="controls panel">${field("milpMetric", "Metric", metricOptions(fields.slice(0, 2)), state.milpMetric)}</div>
+    <div class="split">
+      ${panel(metrics[state.milpMetric].label, "Published results for the five policies and the MILP reference.", rankedBars(rows, state.milpMetric, formats[state.milpMetric]))}
+      ${panel("Re-run the benchmark", "Solve the same 20-request workload. Fresh solver results do not replace Table V.", runControl("milp", "Re-run MILP"), "", "Paper method / new run")}
     </div>
     <div class="stack">
-      ${panel("Scenario scorecard", "Best values in each column are highlighted; compare objectives before choosing a policy.", metricTable(rows, scoreboard, "Synthetic scorecard") + `<p class="panel-note">Data: ${sourceLink("synthetic")} and ${sourceLink("paired")}.</p>`)}
-      ${panel("Tier outcomes", "Mean share of requests that finish after their deadline, by tier.", tierTable(rows))}
+      ${panel("MILP scorecard", "This batch is a sanity check. Zero tardiness does not distinguish the policies.", metricTable(rows, fields, "Published MILP scorecard", formats))}
+      ${result ? panel("New MILP result", result.proven_optimal ? "The solver proved optimality on this run." : "The solver did not prove optimality on this run.", metricTable(result.rows, fields, "New MILP results", formats), "", "Paper method / new run") : ""}
     </div>`;
 }
 
-function milp() {
-  const summaries = evidence.benchmark;
-  const sizes = unique(summaries.map(row => row.size));
-  const machines = unique(summaries.filter(row => row.size === state.size).map(row => row.machines));
-  if (!machines.includes(state.machines)) state.machines = machines[0];
-  const row = summaries.find(result => result.size === state.size && result.machines === state.machines);
-  const policies = mainPolicies.map(name => name === forecast ? proxy : name);
-  const subset = evidence.instances.filter(result => result.size === state.size && result.machines === state.machines);
-  const key = instance => `${instance.scenario}/${instance.seed}`;
-  const sample = subset.find(instance => key(instance) === state.instance) ?? subset[0];
-  const sampleBars = policies.map(name => ({ label: policyName(name), color: color(name), value: sample[`obj::${name}`] }));
-  const gapLabel = state.gap === "gap_vs_milp" ? "MILP incumbent" : "solver lower bound";
-  const excess = policies.map(name => ({ label: policyName(name), color: color(name), value: row[`${name}::${state.gap}`] })).sort((a, b) => a.value - b.value);
-  return hero("03 / Offline reference", "MILP benchmark", "Compare online heuristics with a time-limited offline solver on congested small batches. The objective is penalty-weighted tardiness, not the count of missed SLAs.", "Saved experiment", `${number(evidence.instances.length)} instances / ${unique(evidence.instances.map(r => r.milp_solver)).join(", ")}`) +
-    `<div class="kpis">
-      ${kpi("Proven optimal", `${row.proven_optimal} / ${row.instances}`, row.proven_optimal === row.instances ? "All incumbents certified in this group" : "Other instances have feasible incumbents only", true)}
-      ${kpi("Mean incumbent", `${number(row.mean_milp_objective, 3)} s`, "Best feasible weighted-tardiness objective")}
-      ${kpi("Mean lower bound", `${number(row.mean_milp_lower_bound, 3)} s`, "Solver bound on the optimum")}
-      ${kpi("Mean solve time", `${number(row.mean_milp_seconds, 2)} s`, "Wall time in the saved benchmark")}
+function forecast() {
+  const result = state.forecast.run;
+  const metric = state.forecastMetric;
+  const title = forecastFields.find(([key]) => key === metric)[1];
+  const lower = metric === "mae" || metric === "rmse";
+  const format = value => number(value, 4);
+  return hero("04 / Chronological evaluation", "Traffic forecasting", "Evaluate the paper's per-tier ridge model using earlier arrival counts, trends, and cyclical features to forecast the next window.", "Paper method", "Section IV / Ridge regression") +
+    `<div class="split balanced">
+      ${panel("Evaluation method", "Train, validation, and test windows are ordered in time. Each sample is one tier in one window.", `<p class="panel-note">MAE and RMSE measure count error. Precision, recall, and F1 measure spike detection. The finalized PDF defines these metrics but does not publish a numeric forecast table.</p>`)}
+      ${panel("Evaluate on GenTD26", "Compute the forecast metrics from the trace. These values are not published results.", runControl("forecast", "Compute forecast metrics"), "", "Paper method / new run")}
     </div>
-    <div class="controls panel">
-      ${field("size", "Requests per instance", sizes, state.size)}
-      ${field("machines", "Machines", machines, state.machines)}
-      ${field("gap", "Gap reference", [["gap_vs_milp", "MILP incumbent"], ["gap_vs_bound", "Solver lower bound"]], state.gap)}
-    </div>
-    <div class="split balanced">
-      ${panel(`Mean excess over ${gapLabel}`, "Absolute difference in weighted seconds. Lower is better.", barChart({ rows: excess, format: v => number(v, 3), title: `Mean excess over ${gapLabel}` }) + `<p class="panel-note">The incumbent is a feasible result. Without an optimality proof, excess over the incumbent is a lower estimate of the true gap; excess over the solver bound is an upper estimate.</p>`)}
-      ${panel("Inspect an instance", "Choose one recorded solver run and compare feasible objectives.", `<div class="controls">${field("instance", "Scenario / seed", subset.map(item => [key(item), `${scenarioName(item.scenario)} / ${item.seed}`]), key(sample))}</div>
-        <p class="panel-note"><span class="pill ${sample.milp_proven_optimal ? "good" : "bad"}">${sample.milp_proven_optimal ? "Proven optimal" : "Feasible only"}</span> &nbsp; ${esc(sample.milp_solver)} &middot; ${number(sample.milp_seconds, 2)} s &middot; bound ${number(sample.milp_lower_bound, 3)} s</p>
-        ${barChart({ rows: [{ label: "MILP incumbent", value: sample.milp_objective, color: "#477d35" }, ...sampleBars], format: v => number(v, 3), title: "Instance weighted-tardiness objectives" })}`)}
-    </div>
-    <div class="callout"><strong>Interpretation.</strong> The benchmark uses the model-free backlog proxy for its predictive-style baseline. A zero objective means no weighted tardiness on that batch, not that those policies are equivalent for other objectives. Data: ${sourceLink("benchmark")} and ${sourceLink("instances")}.</div>`;
-}
-
-function mechanisms() {
-  const controls = `<div class="controls">${segments("mechanisms", "Mechanism study", [["forecast", "Forecast accuracy"], ["sensitivity", "Dynamic sensitivity"]], state.mechanisms)}</div>`;
-  const heading = hero("04 / Why it works", "Forecast & ablations", "Inspect the forecast separately from scheduling, and isolate the effect of late-work deferral from changes to tier credit.", "Saved experiment", "Chronological splits / disjoint tuning seeds");
-  if (state.mechanisms === "sensitivity") {
-    const isAging = state.sensitivity === "defer_limit_s";
-    const rows = evidence.sensitivity.filter(row => row.parameter === state.sensitivity);
-    const label = row => row.value === "inf" ? "No aging limit" : `${number(row.value, 2)}${isAging ? " s" : " floor"}`;
-    return heading + controls + `<div class="controls panel">${field("sensitivity", "Parameter", [["defer_limit_s", "Deferral aging threshold"], ["quanta_floor", "Quantum floor"]], state.sensitivity)}</div>
-      <div class="split balanced">
-        ${panel("SLA misses avoided (pp)", "Static minus variant; positive means fewer misses.", barChart({ rows: rows.map(row => ({ label: label(row), value: -100 * row.mean_sla_rate_delta_vs_edf_drr, color: "#4d803a" })), format: v => number(v, 2), title: "Percentage points of SLA misses avoided" }))}
-        ${panel("Weighted tardiness ratio", "Variant divided by static; 1.00 is equal, higher is worse.", barChart({ rows: rows.map(row => ({ label: label(row), value: row.mean_tardiness_ratio_vs_edf_drr, color: "#a95c33" })), format: v => `${number(v, 2)}×`, title: "Weighted tardiness ratio vs. static" }))}
-      </div>
-      <div class="callout"><strong>${isAging ? "Deferral only." : "Deferral remains enabled."}</strong> ${isAging ? "The aging threshold changes when a request that cannot meet its deadline regains priority. It is not a hard bound on tardiness." : "The floor sweep uses Dynamic EDF+DRR with unlimited deferral, not the quanta-only policy."} ${number(rows[0].instances)} tuning instances per setting. Data: ${sourceLink("sensitivity")}.</div>`;
-  }
-  const rows = evidence.forecast.filter(row => row.workload === state.forecastWorkload && row.split === state.split);
-  const fields = [["mae", "Mean absolute error"], ["rmse", "Root mean squared error"], ["precision", "Spike precision"], ["recall", "Spike recall"], ["f1", "Spike F1"]];
-  const title = fields.find(([key]) => key === state.forecastMetric)[1];
-  const lower = ["mae", "rmse"].includes(state.forecastMetric);
-  const format = lower ? v => number(v, 3) : v => percent(v, 1);
-  const workload = key => key === "gentd26" ? "GenTD26" : scenarioName(key);
-  return heading + controls + `<div class="controls panel">
-      ${field("forecastWorkload", "Workload", unique(evidence.forecast.map(row => row.workload)).map(key => [key, workload(key)]), state.forecastWorkload)}
-      ${field("split", "Chronological split", [["test", "Test"], ["validation", "Validation"]], state.split)}
-      ${field("forecastMetric", "Forecast metric", fields, state.forecastMetric)}
-    </div>
-    <div class="split balanced">
-      ${panel(title, `${lower ? "Lower" : "Higher"} is better. ${number(rows[0].samples)} tier-window samples.`, barChart({ rows: rows.map((row, i) => ({ label: row.model, value: row[state.forecastMetric], color: ["#697d74", "#997342", "#247a6b", "#775ba7"][i] })), format, title, max: lower ? undefined : 1 }))}
-      ${panel("Forecast scorecard", `Spike prevalence: ${percent(rows[0].spike_prevalence, 1)}. A spike exceeds the recent mean by two standard deviations.`, gridTable(["Model", "MAE", "RMSE", "Precision", "Recall", "F1"], rows.map(row => ({ name: esc(row.model), cells: [number(row.mae, 3), number(row.rmse, 3), percent(row.precision, 1), percent(row.recall, 1), percent(row.f1, 1)] })), "Forecast scorecard"))}
-    </div>
-    <div class="callout"><strong>Forecast accuracy is not scheduling performance.</strong> The scheduler uses ridge forecasts when its demand threshold is crossed; XGBoost is an accuracy comparator, not a dispatch policy. Data: ${sourceLink("forecast")}.</div>`;
+    ${result ? `<div class="split balanced">
+      ${panel(title, `${lower ? "Lower" : "Higher"} is better.`, `<div class="controls">${field("forecastMetric", "Metric", forecastFields, metric)}</div>` + barChart({
+        rows: result.rows.map((row, index) => ({ label: scenarioName(row.split), color: ["#697d74", "#247a6b", "#518331"][index], value: row[metric] })), format, title, max: lower ? undefined : 1,
+      }))}
+      ${panel("Forecast scorecard", `${number(result.window_seconds)} s windows. Spike scores are fractions.`, gridTable(["Split", "Samples", ...forecastFields.map(([, label]) => label)], result.rows.map(row => ({
+        name: esc(scenarioName(row.split)), cells: [number(row.samples), ...forecastFields.map(([key]) => format(row[key]))],
+      })), "New forecast results"))}
+    </div>` : ""}`;
 }
 
 function live() {
   const { options, busy, error, run } = state.live;
-  const numeric = (name, label, min, max) => `<div class="field"><label for="run-${name}">${label}</label><input class="number" id="run-${name}" name="${name}" type="number" min="${min}" max="${max}" step="1" value="${options[name]}" required></div>`;
-  const choices = Object.keys(evidence.scenarios).map(key => `<option value="${key}" ${key === options.scenario ? "selected" : ""}>${esc(scenarioName(key))}</option>`).join("");
-  const head = hero("05 / Run the Python engine", "Live simulator", "Generate one seeded workload, schedule it with all ten policies and variants, then inspect any two policies on the same replay clock.", "Computed locally", "New run / not a paper average", "live") +
-    `<form id="run-form" class="controls panel">
-      <div class="field"><label for="run-scenario">Scenario</label><select id="run-scenario" name="scenario">${choices}</select></div>
-      ${numeric("count", "Requests", 20, 1000)}${numeric("seed", "Seed", 0, 99999)}${numeric("workers", "Workers", 1, 8)}
-      <button class="button primary" id="run-button" type="submit" ${busy ? "disabled" : ""}>${icon("play")}${busy ? "Running..." : "Run simulator"}</button>
+  const choices = ["table-ii", ...Object.keys(evidence.scenarios)].map(key => `<option value="${esc(key)}" ${key === options.scenario ? "selected" : ""}>${esc(scenarioName(key))}</option>`).join("");
+  const head = hero("05 / Run the paper method", "Live simulator", "Run the paper's five policies on an identical synthetic batch, then inspect two schedules on the same replay clock. Fresh runs enforce DRR credits and use the adaptive quanta in Equation (3).", "Paper method / new run", "1,000 requests / seed 42 / 1 worker", "live") +
+    `<form data-run="live" class="controls panel">
+      <div class="field"><label for="run-scenario">Scenario</label><select id="run-scenario" name="scenario" ${busy ? "disabled" : ""}>${choices}</select></div>
+      <label class="check"><input type="checkbox" name="forecast" value="1" ${options.forecast === "1" ? "checked" : ""} ${busy ? "disabled" : ""}>Use ridge forecast</label>
+      <button class="button primary" id="run-live" type="submit" ${busy ? "disabled" : ""}>${icon("play")}${busy ? "Running..." : "Run simulator"}</button>
     </form>
+    <p class="table-meta run-status" role="status">${busy ? "Running five policies on the same requests..." : run ? `Last run: ${esc(scenarioName(run.scenario))} / ${run.forecast ? "ridge forecast on" : "backlog only"}` : ""}</p>
     ${error ? `<div class="callout error" role="alert">${esc(error)}</div>` : ""}
-    <div id="run-status" role="status" ${!busy ? 'class="table-meta"' : 'class="loading"'}>${busy ? '<span class="spinner" aria-hidden="true"></span> Running policies on the same generated requests...' : run ? `Last run: ${scenarioName(run.scenario)} / ${number(run.count)} requests / seed ${run.seed} / ${run.workers} worker(s)` : ""}</div>`;
-  if (!run) return head + panel("Start a new run", "The results are generated by the same simulator used for the saved study.", `<p class="panel-note">Try one worker under sustained overload, then try two workers with the same seed. Or switch to Tight deadlines and compare weighted tardiness with SLA misses.</p>`, "dark replay-empty", "Request replay");
+    `;
+  if (!run) return head + panel("Start a new run", "Use the Table II workload or choose one of the seven synthetic scenarios described in the paper.", `<p class="panel-note">Forecasting is optional. If it is off, the predictive policy still adapts its quanta using pending service demand.</p>`, "dark", "Request replay");
   const rows = run.rows;
   const a = rows.find(row => row.policy === state.live.first);
   const b = rows.find(row => row.policy === state.live.second);
@@ -304,7 +263,7 @@ function live() {
     <div class="track-legend">${Object.entries(tiers).map(([tier, hue]) => `<span>${dot(hue)}${tier}</span>`).join("")}<span>${dot("#ff8777")} Late finish</span><span>${dot("#fff3d7")} Infeasible at arrival (notch)</span></div>
     <div class="replay-counts" id="replay-counts"></div>`;
   return head + `<div class="kpis live-kpis">
-      ${kpi("Simulated requests", number(run.count), `${run.workers} worker(s) / seed ${run.seed}`)}
+      ${kpi("Simulated requests", number(run.count), `${workerName(run.workers)} / seed ${run.seed}`)}
       ${kpi("First policy SLA misses", percent(a.sla_violation_rate), policyName(a.policy))}
       ${kpi("Second policy SLA misses", percent(b.sla_violation_rate), policyName(b.policy), true)}
       ${kpi("Second minus first W. tardiness", `${sign(b.weighted_tardiness - a.weighted_tardiness, seconds)} s`, "Signed difference; lower is better")}
@@ -312,49 +271,19 @@ function live() {
     <div class="controls panel replay-layout">${field("first", "First policy", selectors, a.policy)}${field("second", "Second policy", selectors, b.policy)}</div>
     ${panel("Schedule replay", "Bars show real simulated service intervals. Lanes are reconstructed, not worker IDs. Hover a bar for its timings.", watch, "dark", "Shared simulation clock")}
     <div class="split balanced live-scorecards">
-      ${panel("Policy ranking", "Results for the current run only.", `<div class="controls">${field("liveMetric", "Metric", ["sla_violation_rate", "weighted_tardiness", "avg_wait", "p95_wait", "ontime_fairness"].map(key => [key, metrics[key].label]), state.live.metric)}</div>` + rankedBars(rows, state.live.metric))}
+      ${panel("Policy ranking", "Results for the current run only.", `<div class="controls">${field("liveMetric", "Metric", metricOptions([...syntheticFields, "weighted_tardiness"]), state.live.metric)}</div>` + rankedBars(rows, state.live.metric))}
       ${panel("Tier outcomes", "Compare the two selected policies.", tierTable([a, b]))}
     </div>
-    ${panel("Run scorecard", "Backlog counts unfinished requests at the final arrival time, excluding arrivals at that exact time. SLA and waiting metrics use the drained workload.", metricTable(rows, scoreboard, "Live scorecard"))}`;
+    ${panel("Run scorecard", "No cutoff: every request is allowed to finish. These metrics do not replace the published results.", metricTable(rows, [...syntheticFields, "weighted_tardiness"], "Live scorecard"))}`;
 }
 
-function paperLink(key, label) {
-  const url = evidence.papers[key];
-  return url ? `<a class="button ${key === "aligned" ? "primary" : "secondary"}" href="${esc(url)}" target="_blank" rel="noopener">${icon("external")}${esc(label)}</a>` : `<p class="table-meta">PDF not present in this checkout.</p>`;
-}
-function alignment() {
-  const head = hero("06 / Version history", "Paper alignment", "The submitted PDF describes the five-policy implementation. Its historical measurements are shown below, separately from the current seven-policy study and live simulator.", "Research provenance", "Submitted snapshot / current revision", "archive") +
-    `<div class="stack">
-      <div class="grid-two">
-        <article class="panel paper-card"><span class="source archive">Older submission</span><h2>Original paper</h2><p>Five policies, a single-seed synthetic example, a finite-horizon GenTD26 sweep and a 20-request MILP sanity check.</p>${paperLink("submitted", "Open original PDF")}</article>
-        <article class="panel paper-card"><span class="source">Current implementation</span><h2>Aligned revision</h2><p>Separates Dynamic from Predictive EDF+DRR, includes ATC and ablations, and reports solver bounds and proof status.</p>${paperLink("aligned", "Open aligned PDF")}</article>
-      </div>
-      <div class="callout archive"><strong>Do not compare the SLA rates across versions as a before/after improvement.</strong> The older trace sweep counts late completions by the cutoff divided by offered requests. The current study scores all requests through completion. Parallel quanta were not enforced in the submitted trace sweep, and its forecast was not enabled there. The legacy paired study trained on evaluation data.</div>`;
-  if (!submitted) return head + `<p class="panel-note" role="status">${esc(submittedError || "Loading archived evidence...")}</p></div>`;
-  const workers = unique(submitted.trace.map(row => row.workers));
-  const rows = submitted.trace.filter(row => row.workers === state.archiveWorkers);
-  const { paired } = submitted;
-  const pairedStats = [["Mean wait (s)", paired.average_waiting_time_delta, v => number(v, 4)], ["SLA violation rate", paired.sla_violation_rate_delta, v => number(v, 4)]];
-  return head + `<div class="controls panel"><div class="field"><span>Archived GenTD26 workers</span>${segments("archiveWorkers", "Archived GenTD26 workers", workers, state.archiveWorkers)}</div><span class="spacer"></span><span class="table-meta">Revision ${esc(submitted.revision.slice(0, 7))}</span></div>
-    ${panel(`Archived GenTD26 at ${state.archiveWorkers} worker(s)`, `${number(rows[0].offered)} offered. This is Table III at two workers.`, gridTable(["Policy", "Completed", "Backlog", "Legacy SLA rate", "Jain completion"], rows.map(row => ({ name: policy(row.policy), cells: [number(row.completed), number(row.backlog), percent(row.sla_violation_rate, 3), number(row.completion_fairness, 6)] })), "Submitted GenTD26 table") + `<p class="panel-note"><a href="/api/submitted" download="submitted_paper_evidence.json">Download the archived tables and source provenance</a>.</p>`)}
-    <div class="grid-two">
-      ${panel("Archived synthetic comparison", "Table II: seed 42, 1,000 requests, one worker.", metricTable(submitted.synthetic, ["sla_violation_rate", "avg_wait", "p95_wait"], "Submitted synthetic table"))}
-      ${panel("Archived paired evaluation", "Table IV: predictive minus static. Historical, in-sample result.", gridTable(["Metric", "Mean delta", "95% interval", "Wins"], pairedStats.map(([label, stats, format]) => ({ name: esc(label), cells: [sign(stats.mean, format), stats["95_percent_ci"].map(v => sign(v, format)).join(" to "), `${stats.wins} / ${paired.seed_count}`] })), "Submitted paired table"))}
-    </div>
-    ${panel("Archived MILP sanity check", "Table V: one 20-request batch. Zero tardiness for every policy does not separate them.", gridTable(["Policy", "Weighted tardiness (s)", "Mean wait (s)"], submitted.milp.map(row => ({ name: policy(row.policy), cells: [number(row.weighted_tardiness, 6), number(row.average_waiting_time, 4)] })), "Submitted MILP table"))}
-    </div>`;
-}
-
-const renderers = { capacity, synthetic, milp, mechanisms, live, alignment };
-const exportsByPage = { capacity: "trace", synthetic: "synthetic", milp: "benchmark" };
+const renderers = { capacity, synthetic, milp: benchmark, forecast, live };
+const paperExports = { capacity: "trace", synthetic: "synthetic", milp: "milp" };
 function updateExport() {
   const button = $("#export");
-  let path = exportsByPage[state.page];
-  if (state.page === "mechanisms") path = state.mechanisms === "sensitivity" ? "sensitivity" : "forecast";
-  const isLive = state.page === "live" && !!state.live.run;
-  button.hidden = !path && !isLive;
-  button.href = isLive ? "#live" : path ? `/api/download?source=${path}` : "#";
-  button.title = isLive ? "Export the current run metrics" : path ? `Download ${evidence.sources[path]}` : "";
+  const published = Object.hasOwn(paperExports, state.page);
+  button.hidden = !published && !state[state.page]?.run;
+  button.title = state.page === "synthetic" ? "Export the published Table II results" : published ? "Export the published results" : "Export the latest run metrics";
 }
 
 function stopPlayback() {
@@ -423,62 +352,71 @@ async function requestJson(path) {
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
-async function runSimulation(form) {
-  const config = state.live;
+async function runExperiment(form) {
+  const page = form.dataset.run;
+  const config = state[page];
   if (config.busy) return;
-  config.options = Object.fromEntries(new FormData(form));
+  const query = new URLSearchParams({ study: page === "live" ? "synthetic" : page });
+  if (page === "live") {
+    const fields = new FormData(form);
+    config.options = { scenario: fields.get("scenario"), forecast: fields.get("forecast") ?? "0" };
+    for (const [key, value] of Object.entries(config.options)) query.set(key, value);
+  }
   config.busy = true;
   config.error = "";
   render();
   try {
-    config.run = await requestJson(`/api/run?${new URLSearchParams(config.options)}`);
-    config.time = 0;
+    config.run = await requestJson(`/api/paper-run?${query}`);
+    if (page === "live") config.time = 0;
   } catch (error) {
-    config.error = `Simulation failed: ${error.message}`;
+    config.error = `Run failed: ${error.message}`;
   } finally {
     config.busy = false;
-    if (state.page === "live") render("#run-button");
+    if (state.page === page) render(`#run-${page}`);
   }
-}
-async function loadArchive() {
-  try { submitted = await requestJson("/api/submitted"); }
-  catch (error) { submittedError = `Archive unavailable: ${error.message}. Regenerate it with python -m src.archive_paper_results.`; }
-  if (state.page === "alignment") render();
 }
 function selectRoute() {
   const route = location.hash.slice(1);
-  if (route === "view") return;
-  state.page = Object.hasOwn(renderers, route) ? route : "capacity";
+  if (route === "view" && view.querySelector(".hero")) return;
+  if (route !== "view") state.page = route === "mechanisms" ? "forecast" : Object.hasOwn(renderers, route) ? route : "capacity";
   render();
-  if (state.page === "alignment" && !submitted && !submittedError) loadArchive();
   window.scrollTo(0, 0);
 }
-function exportLive(event) {
-  if (state.page !== "live" || !state.live.run) return;
-  event.preventDefault();
-  const { run } = state.live;
-  const rows = run.rows.map(row => ({ scenario: run.scenario, count: run.count, seed: run.seed, workers: run.workers, ...row }));
+function exportCsv() {
+  const source = paperExports[state.page];
+  const run = state[state.page]?.run;
+  let rows = source ? evidence[source] : run?.rows;
+  if (!rows?.length) return;
+  let filename = `finalized-paper-${source}.csv`;
+  if (!source) {
+    const { rows: _rows, timeline: _timeline, duration: _duration, laneKind: _laneKind, ...info } = run;
+    rows = rows.map(row => ({ ...info, ...row }));
+    filename = state.page === "live" ? `paper-run-${run.scenario}-seed${run.seed}.csv` : "paper-run-forecast.csv";
+  }
   const keys = Object.keys(rows[0]);
-  const csvCell = value => typeof value === "number" ? value : `"${String(value).replaceAll('"', '""')}"`;
+  const csvCell = value => {
+    if (typeof value === "number" || typeof value === "boolean") return value;
+    const text = value && typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
+    return `"${text.replaceAll('"', '""')}"`;
+  };
   const contents = [keys.join(","), ...rows.map(row => keys.map(key => csvCell(row[key])).join(","))].join("\n");
   const url = URL.createObjectURL(new Blob([contents], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `queuelab-${run.scenario}-seed${run.seed}-w${run.workers}.csv`;
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 view.addEventListener("change", event => {
-  const { id, value, checked } = event.target;
-  if (!id || id === "scrub") return;
-  if (["traceAblations", "synthAblations"].includes(id)) state[id] = checked;
-  else if (["size", "machines"].includes(id)) state[id] = Number(value);
-  else if (id === "liveMetric") state.live.metric = value;
+  const { id, value, name, checked } = event.target;
+  if (id === "run-scenario") { state.live.options.scenario = value; return; }
+  if (name === "forecast") { state.live.options.forecast = checked ? "1" : "0"; return; }
+  if (id === "liveMetric") state.live.metric = value;
   else if (["first", "second"].includes(id)) state.live[id] = value;
   else if (id === "speed") { state.live.speed = Number(value); return; }
   else if (id === "replayWindow") { state.live.window = Number(value); updateClock(); return; }
-  else if (Object.hasOwn(state, id)) state[id] = value;
+  else if (["traceMetric", "synthMetric", "milpMetric", "forecastMetric"].includes(id)) state[id] = value;
   else return;
   render(`#${id}`);
 });
@@ -488,7 +426,7 @@ view.addEventListener("click", event => {
   const point = event.target.closest("[data-workers]");
   if (segment) {
     const { segment: key, value } = segment.dataset;
-    state[key] = key === "mechanisms" ? value : Number(value);
+    state[key] = Number(value);
     render(`[data-segment="${key}"][data-value="${value}"]`);
   } else if (series) {
     const name = series.dataset.series;
@@ -513,11 +451,11 @@ view.addEventListener("input", event => {
   updateClock();
 });
 view.addEventListener("submit", event => {
-  if (event.target.id !== "run-form") return;
+  if (!event.target.matches("form[data-run]")) return;
   event.preventDefault();
-  runSimulation(event.target);
+  runExperiment(event.target);
 });
-$("#export").addEventListener("click", exportLive);
+$("#export").addEventListener("click", exportCsv);
 const present = $("#present");
 function setPresentation(enabled) {
   document.body.classList.toggle("presenting", enabled);
@@ -529,13 +467,10 @@ document.addEventListener("keydown", event => { if (event.key === "Escape") setP
 window.addEventListener("hashchange", selectRoute);
 
 try {
-  evidence = await requestJson("/api/evidence");
+  evidence = await requestJson("/api/paper-evidence");
   selectRoute();
-  document.body.dataset.ready = "true";
-  $("#connection").textContent = "Evidence loaded";
 } catch (error) {
-  $("#connection").textContent = "Evidence unavailable";
-  view.innerHTML = `<div class="loading"><div class="callout error" role="alert"><strong>Dashboard could not load.</strong> ${esc(error.message)} Use <code>python -m src.dashboard</code> from the repository root and verify the saved results are present.</div></div>`;
+  view.innerHTML = `<div class="loading"><div class="callout error" role="alert"><strong>Could not load the finalized paper results.</strong> ${esc(error.message)}</div></div>`;
 } finally {
   view.setAttribute("aria-busy", "false");
 }

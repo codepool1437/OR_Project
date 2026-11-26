@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import heapq
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -11,8 +10,9 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .experiments import POLICY_SPECS, _train_synthetic_model, evaluate_schedule
+from .finalized_paper_dashboard import load_paper_evidence, run_paper_study
+from .finalized_paper_scheduler import replay_events
 from .gen_td26 import load_gen_td26_requests
-from .models import ScheduledRequest
 from .parallel import schedule_parallel
 from .scenarios import SCENARIOS, generate_scenario
 
@@ -135,29 +135,6 @@ def _run_options(query: str) -> tuple[str, int, int, int]:
     return scenario, numbers["count"], numbers["seed"], numbers["workers"]
 
 
-def _events(schedule: list[ScheduledRequest], workers: int) -> list[dict[str, object]]:
-    available = [(0.0, worker) for worker in range(1, workers + 1)]
-    events = []
-    # The engine emits start-ordered intervals, but not the actual worker identities.
-    for item in schedule:
-        free_at, worker = available[0]
-        if free_at > item.start_time:
-            raise ValueError("Schedule has more overlapping requests than workers")
-        heapq.heapreplace(available, (item.completion_time, worker))
-        request = item.request
-        events.append({
-            "id": request.request_id,
-            "tier": request.tier,
-            "arrival": request.arrival_time,
-            "start": item.start_time,
-            "end": item.completion_time,
-            "deadline": request.deadline,
-            "worker": worker,
-            "late": item.sla_violated,
-        })
-    return events
-
-
 def _run(scenario: str, count: int, seed: int, workers: int) -> dict[str, object]:
     requests = generate_scenario(scenario, count, seed)
     model = _train_synthetic_model(scenario, 4 * count)
@@ -166,7 +143,7 @@ def _run(scenario: str, count: int, seed: int, workers: int) -> dict[str, object
     for name, engine, uses_model in POLICY_SPECS:
         schedule = schedule_parallel(requests, engine, workers, model=model if uses_model else None)
         rows.append({"policy": name, **evaluate_schedule(requests, schedule, workers)})
-        timeline.append({"policy": name, "events": _events(schedule, workers)})
+        timeline.append({"policy": name, "events": replay_events(schedule, workers)})
         duration = max(duration, max(item.completion_time for item in schedule))
     return {
         "scenario": scenario, "count": count, "seed": seed, "workers": workers,
@@ -210,6 +187,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/evidence":
                 body = _json_bytes(_evidence(self.root))
+            elif path == "/api/paper-evidence":
+                _local_file(self.root / "results" / SUBMITTED_EVIDENCE)
+                body = _json_bytes(load_paper_evidence(self.root))
+            elif path == "/api/paper-run":
+                options = _query_options(query)
+                study = options.pop("study", "")
+                try:
+                    result = run_paper_study(study, options, replay=True)
+                except ValueError as error:
+                    raise _QueryError(str(error)) from error
+                except RuntimeError as error:
+                    self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
+                    return
+                body = _json_bytes(result)
             elif path == "/api/submitted":
                 body = _local_file(self.root / "results" / SUBMITTED_EVIDENCE).read_bytes()
             elif path == "/api/run":
@@ -238,7 +229,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/evidence":
                 name = Path(error.filename).name if error.filename else str(error)
                 self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Evidence file unavailable: {name}")
-            elif path == "/api/submitted":
+            elif path in {"/api/submitted", "/api/paper-evidence"}:
                 self.send_error(HTTPStatus.NOT_FOUND, "Submitted paper evidence is missing")
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
