@@ -2,11 +2,11 @@
 
 The model is the classical disjunctive formulation of non-preemptive
 scheduling with release dates on ``m`` identical machines
-(``Rm | r_j | sum w_j T_j``). It is NP-hard, so it is only practical for small
+(``P_m | r_j | sum w_j T_j``). It is NP-hard, so it is only practical for small
 batches; its role is to provide a reference value against which the online
-policies are measured. The solver can be warm-started from a heuristic
-schedule and given a time limit, in which case the result states whether
-optimality was proven.
+policies are measured. The solve can be time-limited. A heuristic schedule
+remains a feasible fallback and acts as a warm start for backends that support
+it (PuLP 2.x's HiGHS adapter does not). The result includes proof status.
 """
 
 from dataclasses import dataclass

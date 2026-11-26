@@ -1,38 +1,36 @@
 \documentclass[conference]{IEEEtran}
-\IEEEoverridecommandlockouts
 \usepackage{cite}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algorithmic}
 \usepackage{textcomp}
 \usepackage{xcolor}
 \usepackage{booktabs}
 \usepackage{url}
+\usepackage[hidelinks]{hyperref}
 \graphicspath{{results/figures/}}
+\newcommand{\doi}[1]{doi: \href{https://doi.org/#1}{\nolinkurl{#1}}}
+\newcommand{\opencopy}[1]{\href{#1}{Free full text}.}
 
 % All tables and figures are generated from results/*.csv by
 % `python -m src.make_tables` and `python -m src.make_figures`.
 
 \begin{document}
 
-\title{Dynamic and Predictive EDF+DRR Scheduling for Fair, SLA-Aware Multi-Tier API Gateways: A Benchmark Against MILP and Classical Heuristics}
+\title{Dynamic and Predictive Scheduling for Multi-Tier API Gateways}
 
-\author{\IEEEauthorblockN{1\textsuperscript{st} Given Name Surname}
-\IEEEauthorblockA{\textit{Dept. of Operations Research} \\
-\textit{University} \\
-City, Country \\
-email@example.com}
-\and
-\IEEEauthorblockN{2\textsuperscript{nd} Given Name Surname}
-\IEEEauthorblockA{\textit{Dept. of Computer Science} \\
-\textit{University} \\
-City, Country \\
-email@example.com}
+\author{\IEEEauthorblockN{Jaydip Chavan, Kaushal Borude, Devanshu Nirmal, and Anuj Khaire}
+\IEEEauthorblockA{\textit{Department of Computer Engineering, Vishwakarma Institute of Information Technology} \\
+Pune, India \\
+jaydip.22310913@viit.ac.in, kaushal.22310805@viit.ac.in \\
+devanshu.22311264@viit.ac.in, anuj.22311223@viit.ac.in}
 }
 
 \maketitle
 
 \begin{abstract}
-A multi-tier API gateway must decide, under bursty load and limited worker capacity, which request to serve next so that tiered service-level agreements (SLAs) are met without starving lower tiers. We compare seven online policies on identical workloads: FIFO, Earliest Deadline First (EDF), Deficit Round Robin (DRR), static EDF+DRR, the Apparent Tardiness Cost rule (ATC), a forecast-driven \emph{Predictive} EDF+DRR, and a new closed-loop \emph{Dynamic} EDF+DRR that (i) rescales DRR quanta by the criticality of pending requests and (ii) defers requests that can no longer meet their deadline. An exact mixed-integer linear program (MILP, single and multiple machines, warm-started, solved with HiGHS) provides optimality references on small batches. Evaluation covers eight synthetic scenarios (30 paired seeds each), the real Alibaba GenTD26 request trace across 1--32 workers, a chronological forecasting study, and ablations. Dynamic EDF+DRR cuts the SLA-violation rate versus static EDF+DRR in all eight scenarios (e.g.\ 53.3\%$\to$15.2\% under sustained overload, and 75.7\%$\to$42.4\% on GenTD26 with one worker), but it raises penalty-weighted tardiness in most non-overload scenarios; ATC attains the lowest weighted tardiness everywhere and is within a few percent of the MILP incumbent on small batches. The forecast-driven variant yields no statistically significant benefit over static EDF+DRR in any scenario, and produces schedules identical to it on GenTD26. We report these negative results alongside the positive ones and release all code and artifacts.
+During bursts, multi-tier application programming interface (API) gateways must decide which requests to serve before their deadlines without neglecting lower tiers. We compare seven online policies on identical workloads, including static deadline-aware deficit round robin, a forecast-driven variant, and a dynamic variant that adjusts service quanta to observed urgency and defers requests that can no longer finish on time. We evaluate eight synthetic scenarios with 30 paired seeds each and replay the Alibaba GenTD26 arrival and service trace at six worker capacities with modeled service-level agreements. Against the static hybrid, the dynamic variant reduces the share of deadline violations from 53.3 to 15.2 percent under synthetic overload and from 29.0 to 10.2 percent on GenTD26 with two workers. It increases penalty-weighted tardiness in five synthetic scenarios, and the apparent tardiness cost rule achieves lower weighted tardiness than the dynamic variant in all eight. The forecast-driven variant provides no supported improvement in the main paired comparisons. A mixed-integer linear programming benchmark reports both feasible objectives and optimality evidence on congested small batches. Which policy is preferable depends on whether the operator prioritizes the number of missed deadlines or the cost of lateness.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -41,43 +39,49 @@ API gateway, scheduling, EDF, deficit round robin, SLA, fairness, MILP, traffic 
 
 \section{Introduction}
 
-Multi-tier API gateways serve requests whose deadlines and penalties depend on the caller's service tier. During bursts, capacity forces scheduling decisions that determine which requests meet their deadlines and which tiers are served at all. Deadline-first policies protect urgent traffic but can starve other tiers and collapse under overload; fairness-first policies preserve service shares but ignore deadlines. Hybrids such as EDF within DRR tiers are natural, but it is unclear how much \emph{adaptation} of such a hybrid---by forecasting traffic, or by reacting to deadline pressure---is worth, and how far any online policy is from the offline optimum.
+Multi-tier API gateways serve requests whose deadlines and penalties depend on the caller's service tier under a service-level agreement (SLA). Tail latency matters for interactive services as utilization rises \cite{dean2013}. During bursts, scheduling decisions determine which requests meet their deadlines and which tiers build up a backlog. We study how much adapting earliest-deadline-first (EDF) ordering within deficit-round-robin (DRR) tiers helps, and how the online policies compare with an offline mixed-integer linear program (MILP).
 
 This paper makes four contributions.
 \begin{enumerate}
-\item \textbf{Dynamic EDF+DRR}, a closed-loop hybrid with bounded urgency-driven quantum adaptation and late-work deferral, implemented with amortized $O(\log n)$ queue operations (Section~\ref{sec:dynamic}).
-\item A \textbf{strong MILP benchmark}: a disjunctive formulation for $Rm\,|\,r_j|\sum w_jT_j$ on identical parallel machines, warm-started from the best heuristic, solved with HiGHS under a time limit, reporting the proven dual bound and whether optimality was proven (Section~\ref{sec:milp}).
+\item \textbf{Dynamic EDF+DRR}, a closed-loop hybrid with bounded urgency-driven quantum adaptation and late-work deferral, implemented with amortized $O(\log n)$ queue operations (Section~\ref{sec:dynamic}). Our contribution is integrating deferral with weighted service across tiers, testing it on a production trace replay, and separating the effects of each mechanism through ablations.
+\item An \textbf{offline MILP benchmark}: a disjunctive formulation for identical parallel machines, solved under a time limit with a heuristic fallback, reporting the dual bound and whether optimality was proven (Section~\ref{sec:milp}).
 \item A \textbf{controlled, paired comparison} of seven policies (plus ablations) on eight synthetic scenarios, the GenTD26 production trace, and MILP batches, with Student-$t$ confidence intervals and win/loss counts.
-\item An honest account of \textbf{negative results}: forecast-driven quantum adaptation did not help, urgency-driven quanta alone hurt, and the benefit of the dynamic policy is an SLA-rate/weighted-tardiness trade-off rather than a uniform improvement.
+\item A \textbf{trade-off analysis}: forecast-driven adaptation did not improve the primary comparisons, aggressive urgency-driven quanta alone generally increased SLA misses, and the dynamic policy trades fewer misses against potentially greater weighted tardiness.
 \end{enumerate}
 
 \section{Related Work}
 
-EDF is optimal for preemptive uniprocessor deadline scheduling \cite{liu1973,dertouzos1974} but degrades sharply under overload, because it serves already-late requests first. Non-preemptive scheduling with release dates is NP-hard even for maximum lateness \cite{lenstra1977}, and total tardiness is NP-hard on one machine \cite{du1990}. Generalized processor sharing \cite{parekh1993} and Deficit Round Robin \cite{shreedhar1996} provide weighted fair service across flows with $O(1)$ work per decision; Jain's index \cite{jain1984} summarizes allocation equality. For weighted tardiness, the Apparent Tardiness Cost rule \cite{vepsalainen1987} is a standard dispatching heuristic, which we include as a strong non-hybrid baseline. Gradient-boosted trees \cite{chen2016} are a common forecasting baseline. We use the open-source HiGHS solver \cite{huangfu2018}. The GenTD26 trace comes from Alibaba's public generative-AI cluster-trace release \cite{gentd26}.
+\textbf{Deadline-aware serving.} Queue management for large language models (LLMs) \cite{patke2024} and predictable execution times in deep neural network serving \cite{gujarati2020} both help meet service-level objectives (SLOs). Other systems exploit inference-specific mechanisms: memory-aware batching \cite{kwon2023}, chunked prefills \cite{agrawal2024}, priority-aware preemption \cite{siavashi2025}, speculative decoding \cite{li2025}, and prefill--decode multiplexing \cite{chen2026}. Our simulator instead treats each request as a non-preemptive job with known service duration to isolate request ordering and permit an offline reference.
+
+\textbf{Fairness.} Sheng \emph{et al.} model fairness for LLM serving through a cost over input and output tokens and bounded service differences among backlogged clients \cite{sheng2024}. Deficit round robin was developed for efficient packet scheduling \cite{shreedhar1995}, and subsequent studies investigate delay-constrained optimization \cite{mukherjee2025} and worst-case delay bounds \cite{tabatabaee2022}. We use deficit round robin for weighted service across tiers and add deadline-aware ordering within each tier.
+
+\textbf{Deadline scheduling and tardiness.} Classical optimality results for EDF on preemptive uniprocessors \cite{liu1973} do not carry over to our non-preemptive setting. Current work also studies EDF's effects on cache demand \cite{sun2024}. Minimizing weighted tardiness is NP-hard already on a single machine \cite{lenstra1977}, motivating workload-sensitive dispatching rules \cite{valente2007} and offline search heuristics for parallel machines \cite{dellacroce2012}. We study deferral inside a fair-queueing structure and compare online policies against an offline bound.
+
+\textbf{Workloads and forecasting.} GenTD26 is informed by a production study of diffusion-model serving \cite{lin2025}; its maintainers list related work on low-rank adaptation (LoRA) serving \cite{wu2025} and pipeline refactoring \cite{lin2026}. Forecast accuracy metrics measure prediction error, not the decisions made from those predictions \cite{hyndman2006}. We therefore report accuracy separately from scheduling outcomes when forecasting changes quanta but not capacity.
 
 \section{System Model}
 
 \subsection{Requests, tiers, and metrics}
 A request $r$ has arrival time $a_r$, service time $s_r$, deadline $d_r$, SLA penalty $w_r$ (10/4/1 for VIP/Premium/Free), and a tier. Scheduling is non-preemptive on $W$ identical workers; service times are known at dispatch. A request completing at $C_r$ is \emph{late} if $C_r>d_r$, with tardiness $T_r=\max(0,C_r-d_r)$. We report:
 \begin{itemize}
-\item SLA violation rate (share of late requests);
-\item penalty-weighted tardiness $\sum_r w_rT_r$ (the MILP objective);
-\item mean/P95 waiting time and per-tier waiting and violation rates;
-\item Jain's index \cite{jain1984} over the per-tier on-time rates, $J=(\sum_ix_i)^2/(n\sum_ix_i^2)$;
-\item backlog at the horizon and scheduler runtime.
+\item SLA violation rate (late completions divided by the number of requests in the full scheduled batch), globally and by tier;
+\item penalty-weighted tardiness $\sum_r w_rT_r$ (the MILP objective), measured over the full batch;
+\item mean and 95th-percentile (P95) waiting time, measured over the full batch, and per-tier mean waiting time;
+\item Jain's fairness index \cite{jain1984} over the per-tier on-time rates, $J=(\sum_ix_i)^2/(n\sum_ix_i^2)$;
+\item backlog and Jain completion fairness at the cutoff, plus scheduler runtime.
 \end{itemize}
-Because a policy that fails every tier equally has $J\approx1$, fairness must be read together with per-tier violation rates.
+For cutoff metrics only, an offered request arrives strictly before $H$, and it counts as completed if $C_r\le H$. The backlog includes all offered requests unfinished at $H$, whether waiting or in service. Other metrics use the drained schedule, not just the cutoff population. Since equal on-time rates can be uniformly low and still yield $J=1$, read fairness alongside absolute on-time rates and per-tier violations.
 
 \subsection{Policies}
 \begin{itemize}
-\item \textbf{FIFO}, \textbf{EDF} (global earliest deadline).
+\item \textbf{First-In First-Out (FIFO)}, and \textbf{Earliest Deadline First (EDF)} (global earliest deadline).
 \item \textbf{DRR}: one FIFO queue per tier; quanta 0.60/0.30/0.15 (VIP/Premium/Free) in service-time units; a visited tier receives its quantum once and serves while its head request fits in the deficit counter.
 \item \textbf{EDF+DRR}: DRR chooses the tier, EDF the request within the tier.
-\item \textbf{ATC} \cite{vepsalainen1987}: serve the request maximizing $\frac{w_r}{s_r}\exp\!\big(-\max(d_r-s_r-t,0)/(k\bar s)\big)$, $k=2$, $\bar s$ the running mean service time.
-\item \textbf{Predictive EDF+DRR}: quanta are scaled by a per-tier next-window demand forecast (Section~\ref{sec:forecast}) when the forecast exceeds 1.5$\times$ the recent mean, bounded by $1.2\times$. A backlog-proportional variant that needs no model is reported as ``proxy''.
+\item \textbf{ATC} (Apparent Tardiness Cost \cite{vepsalainen1987,valente2007}): serve the request maximizing $\frac{w_r}{s_r}\exp\!\big(-\max(d_r-s_r-t,0)/(k\bar s)\big)$, with $k=2$ and $\bar s$ the running mean service time.
+\item \textbf{Predictive EDF+DRR}: quanta grow when the per-tier forecast exceeds $1.5$ times the mean of the last three counts (baseline floored at one); each scale is capped at $1.2$. A model-free variant based on pending work is reported as ``proxy''.
 \item \textbf{Dynamic EDF+DRR} (below).
 \end{itemize}
-All policies run in one discrete-event engine for any $W$; with $W=1$ it reproduces the dedicated single-server implementations schedule-for-schedule (enforced by unit tests). A previous multi-worker implementation we replaced never decremented the deficit counters, so DRR-family policies degenerated to plain round robin and the forecast-driven policy was indistinguishable from static EDF+DRR; this is fixed here.
+All policies run in one discrete-event engine for any $W$. Unit tests check that with $W=1$ it reproduces the dedicated single-server implementations on the test batches. Unlike the earlier five-policy replay, the current engine both checks and debits service cost against the deficit; the earlier trace table is not evidence about changing quanta.
 
 \section{Dynamic EDF+DRR}
 \label{sec:dynamic}
@@ -88,34 +92,83 @@ All policies run in one discrete-event engine for any $W$; with $W=1$ it reprodu
 \begin{equation}
 q_i' = q_i\Big(\varphi + K(1-\varphi)\frac{u_i}{\sum_ju_j}\Big),\qquad u_i=\sum_{r\in\text{tier }i}\kappa_r(t),
 \end{equation}
-with floor $\varphi=0.9$. Equal urgency reproduces $q_i$; no tier falls below $\varphi q_i$ (no starvation). $u_i$ is estimated from the first 64 heap entries of each tier. The SLA penalty is deliberately \emph{not} used as a weight ($w^0$): the base quanta already favor high tiers and a penalty weight double counts that priority.
+with floor $\varphi=0.9$. Equal urgency reproduces $q_i$; if every $u_i=0$, use the base quanta. The floor keeps tier credit positive, but does not guarantee a waiting-time bound for each deferred request. $u_i$ is estimated from up to the first 64 entries in the tier's pending EDF heap; hopeless requests contribute zero. The SLA penalty is deliberately \emph{not} used as a weight ($w^0$), since the base quanta already favor high tiers.
 
-\textbf{Late-work deferral.} Within a tier, EDF serves the earliest-deadline \emph{savable} request ($t+s_r\le d_r$); hopeless requests are served only when no savable request remains in the tier. This avoids the EDF overload ``domino effect'' at the cost of delaying hopeless requests. An optional aging limit serves a hopeless request after it is $L$ seconds late ($L=\infty$ by default).
+\textbf{Late-work deferral.} Within a tier, EDF serves the earliest-deadline \emph{savable} request ($t+s_r\le d_r$). By default it serves hopeless requests only after the tier runs out of savable work. This avoids spending service on an unsavable job while savable jobs of the same tier wait. In the sensitivity study, an aging threshold lets the head of the late-work heap regain priority when its projected tardiness $t+s_r-d_r$ reaches $L$; this is not a hard tardiness cap. The default is $L=\infty$.
 
 \textbf{Complexity.} A request becomes hopeless exactly once as time advances, so three lazy-deletion heaps per tier (by deadline, by latest start, hopeless) give amortized $O(\log n)$ per operation. When service times far exceed the quanta, whole empty DRR cycles are skipped in closed form, which is exactly equivalent to iterating them.
+
+\begin{algorithm}[t]
+\caption{Dynamic EDF+DRR: choose the next request at time $t$}
+\label{alg:dynamic}
+\begin{algorithmic}[1]
+\REQUIRE base quanta $q_i$, floor $\varphi$, aging limit $L$, deficits $D_i$, cursor $c$, flag \textit{visited}
+\LOOP
+\STATE $i \gets$ tier at cursor $c$
+\IF{$Q_i=\emptyset$}
+\STATE \textit{visited} $\gets$ false; $c \gets c+1$; \textbf{continue} (return \textsc{none} if nothing is pending)
+\ENDIF
+\STATE $r \gets$ EDF head among savable jobs in $Q_i$; use the late-work heap head if none are savable or that head reaches $L$ projected tardiness
+\IF{\textbf{not} \textit{visited}}
+\STATE compute $u_j=\sum_{r'}\kappa_{r'}(t)$ over the first 64 entries of each tier $j$
+\STATE $D_i \gets D_i + q_i'$ (use $q_i$ if $\sum_j u_j=0$);\ \textit{visited} $\gets$ true
+\ENDIF
+\IF{$s_r \le D_i$}
+\STATE $D_i \gets D_i - s_r$; remove $r$ from $Q_i$; \textbf{return} $r$
+\ENDIF
+\STATE \textit{visited} $\gets$ false; $c \gets c+1$ \COMMENT{head does not fit: next tier}
+\STATE After $K$ visits that fail the credit check, skip whole rounds in which no head fits, adding their quanta to the non-empty tiers
+\ENDLOOP
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[t]
+\caption{Unified discrete-event engine (all policies, $W$ workers)}
+\label{alg:engine}
+\begin{algorithmic}[1]
+\REQUIRE requests sorted by arrival, policy $\pi$, workers $W$
+\STATE free-time heap $\gets\{(0,w)\}_{w=1}^{W}$
+\WHILE{requests remain unarrived \textbf{or} pending}
+\STATE $(t,w) \gets$ pop earliest-free worker
+\STATE admit all requests with $a_r\le t$ into the policy's queues
+\STATE $r \gets \pi.\textsc{next}(t)$
+\IF{$r=\textsc{none}$ \textbf{and} arrivals remain}
+\STATE $t \gets$ next arrival time; admit arrivals; $r \gets \pi.\textsc{next}(t)$
+\ENDIF
+\IF{$r=\textsc{none}$}
+\STATE push $(t,w)$ back; \textbf{continue}
+\ENDIF
+\STATE $S_r \gets \max(t,a_r)$;\ $C_r \gets S_r+s_r$; record; push $(C_r,w)$
+\ENDWHILE
+\end{algorithmic}
+\end{algorithm}
+
+Algorithm~\ref{alg:dynamic} is the \textsc{next} operation of the dynamic policy and Algorithm~\ref{alg:engine} is the event loop shared by every policy. Policies use their own queues and selection rules. Static EDF+DRR uses fixed quanta and no deferral; Predictive EDF+DRR changes those quanta without deferring hopeless jobs.
+
+\textbf{Implementation.} The system is implemented in Python (\texttt{src/parallel.py}: engine and DRR-family queues; \texttt{src/dynamic\_edf\_drr.py}: criticality and quanta; \texttt{src/milp.py}: benchmark; \texttt{src/experiments.py}: all studies). The engine is validated by unit tests that (i) check schedule-for-schedule equality with the dedicated single-server FIFO, EDF, DRR, EDF+DRR, and predictive implementations, (ii) verify that no worker is oversubscribed and every request is served exactly once for every policy and $W\in\{1,3\}$, and (iii) verify that the MILP objective lower-bounds every policy on proven-optimal instances.
 
 \section{MILP Benchmark}
 \label{sec:milp}
 
-For a batch of $n$ requests on $m$ identical machines, let $S_j\ge a_j$ be start times, $T_j\ge S_j+s_j-d_j$, $T_j\ge 0$ tardiness, $b_{ij}\in\{0,1\}$ for $i<j$ the ordering of a pair, and $x_{jk}\in\{0,1\}$ the machine assignment ($\sum_kx_{jk}=1$). Minimize $\sum_jw_jT_j$ subject to, for each $i<j$ and machine $k$,
+The offline objective is $P_m\,|\,r_j\,|\,\sum_j w_jT_j$ in standard scheduling notation \cite{graham1979}. For a batch of $n$ requests on $m$ identical machines, let $S_j\ge a_j$ be start times, $T_j\ge S_j+s_j-d_j$, $T_j\ge 0$ tardiness, $b_{ij}\in\{0,1\}$ for $i<j$ the ordering of a pair, and $x_{jk}\in\{0,1\}$ the machine assignment ($\sum_kx_{jk}=1$). Minimize $\sum_jw_jT_j$ subject to, for each $i<j$ and machine $k$,
 \begin{align}
 S_i+s_i &\le S_j + M(1-b_{ij}) + M(2-x_{ik}-x_{jk}),\\
 S_j+s_j &\le S_i + Mb_{ij} + M(2-x_{ik}-x_{jk}),
 \end{align}
-with $M$ a horizon bound and request $j$ restricted to machines $0..j$ to break symmetry (for $m=1$ the assignment variables disappear). The model is solved by HiGHS, warm-started with the best heuristic schedule, under a time limit; we report the incumbent, the proven dual bound, and whether optimality was proven. The incumbent is never worse than the warm start, and idle time is removed by left-shifting. Instances (eight seeds of each of the \emph{overload}, \emph{tight\_deadlines}, \emph{vip\_spike}, and \emph{mixed\_burst} scenarios) are congested by compressing arrivals (factor 0.12) so that policies actually differ.
+with $M$ a horizon bound and request $j$ restricted to machines $0..j$ to break symmetry (for $m=1$ the assignment variables disappear). HiGHS \cite{huangfu2018} solves the model under a time limit. We left-shift the returned schedule and keep the best heuristic schedule if it has a lower objective. This provides a feasible fallback; the PuLP 2.x HiGHS adapter does not supply the heuristic as a solver warm start. We report the incumbent, the dual bound, and whether optimality was proven within solver tolerance. Instances use eight seeds of each of the overload, tight-deadline, VIP-spike, and mixed-burst scenarios, with arrivals compressed by a factor of 0.12 and relative deadlines preserved.
 
 \section{Traffic Forecasting}
 \label{sec:forecast}
 
-A dependency-free per-tier ridge regressor predicts next-window request counts from the last three windows, their mean and trend, and cyclical time features, blended with a persistence forecast. We also train XGBoost \cite{chen2016} per tier. Models are trained on the first 60\% of a trace (chronologically), validated on the next 20\%, and tested on the last 20\%; scheduler experiments use a model trained on a held-out seed or on the first 40\% of GenTD26 and never on evaluation data. Spikes are defined from the six preceding windows ($>\mu+2\sigma$).
+A dependency-free per-tier ridge regressor predicts next-window request counts from recent windows, their mean and trend, and cyclical time features, blended with a persistence forecast. We also train one XGBoost \cite{chen2016} regressor per tier for the accuracy comparison, which uses chronological 60/20/20 splits and labels spikes from the six preceding windows ($>\mu+2\sigma$). The synthetic scheduler uses 2.5 s windows and trains on 4,000 requests per scenario from a separate seed (100,000). The GenTD26 scheduler uses 600 s windows and trains on the first 40\% of requests. Only the paired chronological-segment scheduler study excludes this training prefix; the capacity sweep includes it.
 
 \section{Experimental Setup}
 
 \textbf{Synthetic scenarios.} Eight scenarios, 1{,}000 requests each, one worker, 30 seeds, identical batches across policies: \emph{normal} ($\rho\approx0.7$), \emph{overload} ($\rho\approx1.15$), \emph{vip\_spike}, \emph{free\_spike}, \emph{mixed\_burst} (periodic 15 s bursts every 60 s), \emph{random\_burst} (unforecastable burst times), \emph{tight\_deadlines} and \emph{relaxed\_deadlines}.
 
-\textbf{GenTD26.} The \texttt{lora\_request\_trace.csv} requests (26{,}392 usable rows) are mapped to the request model by documented rules: relative arrival time, execution time as service time, SHA-256 hashing of \texttt{groupId} to tiers (20/30/50\%), deadlines $2\times/4\times/8\times$ service time (0.25 s minimum slack), penalties 10/4/1. Tiers, deadlines and penalties are \emph{modeling assumptions}, not observed production facts. For the capacity sweep ($W\in\{1,2,4,8,16,32\}$) the horizon is 1{,}750{,}000 s (24{,}522 offered requests). For paired statistics, the 60\% of the trace following the forecaster's training prefix is cut into six chronological segments.
+\textbf{GenTD26.} After filtering the public \texttt{lora\_request\_trace.csv} \cite{gentd26,lin2025}, 26{,}392 usable requests remain. We use relative arrivals and observed execution durations as service times. A SHA-256 hash of \texttt{groupId} assigns 20/30/50\% of hash buckets (not requests) to VIP/Premium/Free. Relative deadlines are $2\times/4\times/8\times$ service time (minimum 0.25 s), with penalties 10/4/1. These are modeling assumptions, not Alibaba's commercial SLAs. The sweep replays all requests at $W\in\{1,2,4,8,16,32\}$; 24{,}522 arrive before the backlog cutoff $H=1{,}750{,}000$ s. For paired statistics, we replay six equal-size chronological segments from the suffix following the training prefix, each from an empty system; any remainder is omitted.
 
-\textbf{Statistics.} Differences are paired per seed/segment; we report the mean difference, a 95\% Student-$t$ interval, and win/loss/tie counts. ``Better''/``worse'' means the interval excludes zero; ``n.s.'' otherwise.
+\textbf{Statistics.} Differences are paired by seed or segment. We report means, unadjusted 95\% Student-$t$ intervals and win/loss/tie counts. ``Better'' and ``worse'' mean the interval excludes zero relative to the metric direction; ``n.s.'' means it includes zero. The trace segments are from one source and can share temporal structure; the intervals do not establish generalization to other traces.
 
 \section{Results}
 
@@ -137,12 +190,12 @@ A dependency-free per-tier ridge regressor predicts next-window request counts f
 
 Tables~\ref{tab:syn_sla} and~\ref{tab:syn_tard} and Fig.~\ref{fig:syn} summarize the scenarios. Under sustained overload, FIFO and EDF both violate $\approx$92\% of SLAs (EDF serves hopeless requests first), whereas DRR-based policies protect VIP traffic (VIP violation 15.3\% for EDF+DRR versus 92.0\% for EDF) at the expense of Free (94.4\%). Dynamic EDF+DRR attains the lowest SLA-violation rate in all eight scenarios except \emph{normal}, where EDF is best (1.1\% vs.\ 1.8\%), and under overload reduces it from 53.3\% to 15.2\%; Free-tier violations fall from 94.4\% to 22.4\% while VIP stays low (14.0\% vs.\ 15.3\%). ATC has the lowest weighted tardiness in every scenario. Dynamic EDF+DRR significantly reduces weighted tardiness only under overload (8{,}817 vs.\ 9{,}713). It is not significantly different in \emph{free\_spike} and \emph{random\_burst}, and significantly higher in the remaining five scenarios (Table~\ref{tab:syn_paired}), because deferring hopeless requests makes them later still. It also lengthens the tail (P95 wait $+50$ s under overload) while lowering mean wait ($-1.3$ s).
 
-\begin{table}[t]
+\begin{table*}[t]
 \caption{Paired differences versus static EDF+DRR over 30 seeds (negative is better). n.s.: interval contains zero.}
 \label{tab:syn_paired}
-\centering\scriptsize
+\centering\footnotesize
 \input{results/tables/synthetic_paired.tex}
-\end{table}
+\end{table*}
 
 \begin{figure}[t]
 \centerline{\includegraphics[width=\columnwidth]{synthetic_sla.png}}
@@ -155,18 +208,18 @@ Static EDF+DRR reduces weighted tardiness versus EDF in seven of eight scenarios
 \subsection{GenTD26 production trace}
 
 \begin{table*}[t]
-\caption{GenTD26 finite-horizon results (24{,}522 offered requests). Best per block in bold; at $W\ge8$ every policy has 0\% violations.}
+\caption{GenTD26 capacity sweep. SLA, waiting, tardiness and on-time fairness use 26{,}392 requests. Backlog uses 24{,}522 offered by the cutoff. Best SLA, wait and tardiness per block in bold.}
 \label{tab:gentd26}
 \centering\footnotesize
 \input{results/tables/gentd26_sweep.tex}
 \end{table*}
 
-Table~\ref{tab:gentd26} and Fig.~\ref{fig:gentd26} show the capacity sweep. Differences between policies are largest at $W=1$--2 and vanish at $W\ge8$ where capacity is sufficient. With one worker the SLA-violation rate falls from 75.7\% (EDF+DRR) to 42.4\% (Dynamic) and 59.0\% (ATC); with two workers from 29.0\% to 10.2\% and 17.9\%. ATC again has the lowest weighted tardiness and mean wait. Dynamic EDF+DRR's weighted tardiness is lower than static EDF+DRR at $W=1$ (11{,}707 vs.\ 13{,}088 s per request) and $W=2$ (559 vs.\ 663), and its per-tier on-time balance is the highest of all policies (0.985 at $W=1$). The paired chronological-segment analysis (Table~\ref{tab:gentd26_paired}) confirms the SLA-rate gains in 6/6 segments. DRR and EDF+DRR do \emph{not} reduce Free-tier backlog relative to EDF at $W=1$; by design they shift service toward VIP and Premium (VIP backlog 143$\to$2, Premium 228$\to$109) and leave Free with the larger backlog (379$\to$601).
+Table~\ref{tab:gentd26} and Fig.~\ref{fig:gentd26} show the capacity sweep. Policy differences are largest at $W=1$--2. At $W=8$, every policy has less than 0.18\% violations; at $W=16$ and 32, none are observed. With one worker, the SLA-violation rate falls from 75.7\% (static EDF+DRR) to 42.4\% (Dynamic) and 59.0\% (ATC); with two workers, it falls from 29.0\% to 10.2\% and 17.9\%, respectively. At both worker counts ATC has the lowest weighted tardiness and mean wait. Compared with static EDF+DRR, Dynamic also lowers weighted tardiness per request (11{,}707 versus 13{,}088 s at $W=1$ and 559 versus 663 s at $W=2$) and raises on-time fairness (0.985 versus 0.922 and 0.999 versus 0.982). Dynamic wins on SLA rate in six of six test segments at each worker count (Table~\ref{tab:gentd26_paired}). The trade-off is visible even in the two-worker replay: Dynamic leaves 151 unfinished at the cutoff versus 149 for static and 91 for ATC.
 
 \begin{table}[t]
 \caption{GenTD26: paired differences versus EDF+DRR over six chronological test segments.}
 \label{tab:gentd26_paired}
-\centering\scriptsize
+\centering\scriptsize\setlength{\tabcolsep}{3pt}
 \input{results/tables/gentd26_paired.tex}
 \end{table}
 
@@ -178,27 +231,27 @@ Table~\ref{tab:gentd26} and Fig.~\ref{fig:gentd26} show the capacity sweep. Diff
 
 \subsection{Predictive (forecast-driven) EDF+DRR}
 
-The forecast-driven policy is statistically indistinguishable from static EDF+DRR in 14 of 16 scenario/metric cells of Table~\ref{tab:syn_paired}; in the other two it is slightly \emph{worse} with a confidence interval excluding zero (SLA rate $+0.003$ under overload and $+0.002$ in \emph{vip\_spike}, both of negligible size). On GenTD26 its schedules are identical to static EDF+DRR in 6/6 segments (0 wins, 0 losses, 6 ties). In a diagnostic run on the first 5{,}000 test requests, none of 18{,}072 DRR visits changed any quantum: the forecast never exceeded the $1.5\times$ spike threshold that triggers adaptation. One configuration does favor the forecast: in an extreme-overload stress test (20 requests/s, $\rho\approx3.5$, 1{,}000 requests, 20 s horizon, 30 seeds, held-out training seed, 1 s windows) the forecast-driven policy shows a small paired reduction in mean wait ($-0.17$ s, 95\% CI $[-0.24,-0.10]$, 24/30 wins) and SLA rate ($-0.008$, CI $[-0.014,-0.003]$, 21/30 wins). That test counts only requests completed before the horizon, so it is subject to survivorship bias, and we have not established the mechanism; we therefore treat it as a hypothesis for follow-up rather than evidence that forecasting helps (\texttt{python -m src.evaluate\_research}). The model-free backlog-proportional proxy is significantly \emph{worse} than static EDF+DRR in seven of eight scenarios (e.g.\ 74.7\% vs.\ 53.3\% SLA violations under overload).
+The forecast-driven policy has no significant difference from static EDF+DRR in 14 of the 16 scenario/metric cells of Table~\ref{tab:syn_paired}. In the other two it slightly increases the violation rate ($+0.003$ under overload and $+0.002$ in \emph{vip\_spike}). In the six GenTD26 test segments, all reported SLA and tardiness deltas are zero at both worker counts. A separate stress test (20 requests/s, 1{,}000 requests, 20 s horizon, 30 seeds, held-out training seed, 1 s windows) gives small paired reductions in mean wait ($-0.17$ s, 95\% CI $[-0.24,-0.10]$, 24/30 wins) and SLA rate ($-0.008$, CI $[-0.014,-0.003]$, 21/30 wins). Unlike the main studies, it counts only completions by the cutoff in the waiting-time average and SLA numerator. That can favor policies that leave difficult requests unfinished; we treat it as exploratory (\texttt{src.evaluate\_research}). The model-free backlog proxy significantly increases SLA violations in seven of eight scenarios (74.7\% versus 53.3\% under overload).
 
 \begin{table}[t]
 \caption{Forecast accuracy on the chronological test split (spike = $>\mu+2\sigma$ of six preceding windows).}
 \label{tab:forecast}
-\centering\scriptsize
+\centering\scriptsize\setlength{\tabcolsep}{2.5pt}
 \input{results/tables/forecast.tex}
 \end{table}
 
-Table~\ref{tab:forecast} shows why. On periodic bursts, ridge and XGBoost improve MAE over persistence (1.91 and 1.69 vs.\ 2.19), but spike recall is poor (ridge F1 0.12, XGBoost 0.45). On unforecastable bursts and on GenTD26 the learned models do \emph{not} beat persistence or a moving average (GenTD26 test MAE: persistence 1.88, ridge 3.07, XGBoost 3.74). Real traffic at the 10-minute scale is too noisy for a small learner to drive scheduling decisions; this is consistent with, but does not prove, the null scheduling result.
+Table~\ref{tab:forecast} reports mean absolute error (MAE) and spike classification. On periodic mixed bursts, ridge and XGBoost improve MAE over persistence (1.91 and 1.69 versus 2.19); their spike recalls are 0.07 and 0.38. On random bursts, neither learned model beats the moving average (MAE 1.81). In the GenTD26 test split with 10-minute windows, persistence has MAE 1.88, compared with 3.07 for ridge and 3.74 for XGBoost. These accuracy results are consistent with the lack of scheduling improvement, but do not establish its cause.
 
 \subsection{MILP benchmark}
 
 \begin{table*}[t]
 \caption{Mean excess weighted tardiness over the MILP incumbent (32 congested instances per row; $n$ requests, $m$ machines; 30 s limit). ``Opt./inst.'': instances with proven optimality. Where optimality is not proven the incumbent is at most the best heuristic, so gaps are \emph{lower bounds} on the true gap.}
 \label{tab:milp}
-\centering\scriptsize
-\input{results/tables/milp.tex}
+\centering
+\resizebox{\textwidth}{!}{\input{results/tables/milp.tex}}
 \end{table*}
 
-Table~\ref{tab:milp} compares the online policies with the MILP. For $n=10$ all 64 instances are solved to optimality. ATC and EDF are closest to the optimum (mean excess 0.37/0.45 on one machine, 0.04/0.04 on two); static EDF+DRR (0.69/0.06), the proxy (1.20/0.09), Dynamic EDF+DRR (1.36/0.19), DRR (1.93/0.22) and FIFO (6.86/0.90) follow. With more requests the single-machine MILP stops proving optimality within the limit (15/32 at $n=14$, 0/32 at $n=18$) and its dual bound is weak (mean 0.36 vs.\ incumbent 11.6 at $n=18$), so the table's gaps there are relative to heuristic-seeded incumbents; the multi-machine instances are much easier (30/32 proven at $n=14$). Dynamic EDF+DRR is not designed to minimize tardiness, so its larger MILP gap is consistent with its SLA-rate focus; a MILP for the SLA-count objective would be the appropriate reference for that goal and is left for future work.
+Table~\ref{tab:milp} compares the online policies with the MILP. For $n=10$ all 64 instances are solved to optimality. ATC and EDF are closest to the optimum (mean excess 0.37/0.45 on one machine, 0.04/0.04 on two); static EDF+DRR (0.69/0.06), the proxy (1.20/0.09), Dynamic EDF+DRR (1.36/0.19), DRR (1.93/0.22) and FIFO (6.86/0.90) follow. With more requests the single-machine MILP proves fewer optima within the limit (15/32 at $n=14$, 0/32 at $n=18$), and its dual bound is weak (mean 0.36 vs.\ incumbent 11.6 at $n=18$). When optimality remains unproven, the reported excess is relative to the best available feasible schedule. With two machines, 30/32 instances are certified at $n=14$ and 15/32 at $n=18$. A MILP for the SLA-count objective would be a separate reference for the dynamic policy's primary goal.
 
 \subsection{Ablation and sensitivity}
 
@@ -209,7 +262,7 @@ Table~\ref{tab:milp} compares the online policies with the MILP. For $n=10$ all 
 \input{results/tables/sensitivity.tex}
 \end{table}
 
-Table~\ref{tab:sens} separates the two mechanisms. The SLA-rate gain comes entirely from \emph{deferral}: deferral alone (no aging limit) lowers the violation rate by 0.178, while urgency-driven quanta with a low floor ($\varphi=0.25$) roughly triple weighted tardiness. Raising the floor to $\varphi=0.9$ makes quantum adaptation nearly neutral, so we keep it as a bounded safeguard rather than a source of improvement. The aging limit $L$ trades the two objectives: $L=0.25$ s yields a 7.6\% tardiness increase for a 0.9-point SLA gain, whereas $L=\infty$ gives the largest SLA gain (17.8 points) at 31\% higher tardiness (Fig.~\ref{fig:tradeoff}). The aggressive quanta-only ablation ($\varphi=0.5$, no deferral) is also included in the main experiments; it is significantly worse than static EDF+DRR in SLA rate in seven of eight scenarios and better only in \emph{relaxed\_deadlines}.
+Table~\ref{tab:sens} separates the mechanisms. Deferral alone with no aging limit lowers the violation rate by 17.8 percentage points on average. With deferral enabled, urgency-driven quanta at $\varphi=0.25$ roughly triple weighted tardiness relative to static EDF+DRR. Raising the floor to 0.9 gives results close to deferral alone on these tuning seeds. In the deferral-only ablation, $L=0.25$ s yields a 7.6\% mean tardiness increase for a 0.9-point SLA gain, whereas $L=\infty$ yields a 17.8-point SLA gain at 31\% higher tardiness (Fig.~\ref{fig:tradeoff}). The aggressive quanta-only policy ($\varphi=0.5$, no deferral) significantly increases SLA violations in seven of eight main scenarios and improves them only under relaxed deadlines.
 
 \begin{figure}[t]
 \centerline{\includegraphics[width=0.9\columnwidth]{dynamic_tradeoff.png}}
@@ -218,38 +271,56 @@ Table~\ref{tab:sens} separates the two mechanisms. The SLA-rate gain comes entir
 \end{figure}
 
 \subsection{Runtime}
-On the full GenTD26 trace with one worker, scheduling takes 0.13 s (EDF+DRR), 0.52 s (deferral only), 1.3 s (ATC) and 5.7 s (Dynamic), against 13.7 s for the forecast-driven policy in our implementation, which recomputes features for every DRR visit. All are far below the trace duration.
+In the saved one-worker GenTD26 replay, scheduling takes 0.13 s (EDF+DRR), 0.52 s (deferral only), 1.3 s (ATC) and 5.7 s (Dynamic), versus 13.7 s for the forecast-driven policy. These are elapsed simulation times, excluding model training; they are not gateway latency measurements.
 
 \section{Discussion}
 
 \textbf{H1 (EDF beats FIFO under overload).} Partly. EDF has far lower weighted tardiness than FIFO in every non-trivial scenario, but under sustained overload its SLA-violation rate (92.3\%) is not lower than FIFO's (92.1\%).
 \textbf{H2 (DRR gives more balanced tier completion than EDF).} Not supported with the default weighted quanta: DRR prioritizes by quantum weight and shifts backlog to Free. A fairness-oriented quantum profile exists in the code (0.20/0.40/0.60) but was not evaluated here.
-\textbf{H3 (EDF+DRR better SLA/fairness trade-off than EDF or DRR alone).} Supported on SLA metrics under load (consistently better than both), not at light load, where EDF wins.
+\textbf{H3 (EDF+DRR improves the SLA/fairness trade-off).} Static EDF+DRR misses fewer deadlines than EDF in seven scenarios but is less balanced by on-time fairness in seven. It improves SLA rate over DRR in six scenarios; the other two intervals include zero. These results do not imply a uniform improvement in both objectives.
 \textbf{H4 (capacity boundary).} Supported on GenTD26.
-\textbf{H5 (forecast improves surge handling).} Not supported by the scenario study or GenTD26; only the extreme-overload stress test shows a small, unexplained effect. \textbf{H6 (no benefit when unforecastable)} is trivially consistent, but uninformative because there was no benefit to lose.
-\textbf{New finding.} Closed-loop deadline awareness (Dynamic EDF+DRR) delivers the large, reproducible gains in SLA violation rate and mean wait that forecasting did not, but not in weighted tardiness, where ATC dominates.
+\textbf{H5 (forecast improves surge handling).} Not supported by the main scenario study or GenTD26; the separately scored stress test shows a small effect. \textbf{H6 (no benefit when unforecastable)} is consistent with the results, but the experiments did not establish a gap between forecastable and unforecastable settings.
+\textbf{Choosing a policy.} Dynamic EDF+DRR is a candidate when avoiding misses matters more than limiting the lateness of already-missed requests. Finite aging reduced the tardiness cost in tuning, without establishing a worst-case bound. ATC is a strong alternative when penalty-weighted lateness matters more: under synthetic overload, it misses fewer VIP deadlines (6.2\% versus 14.0\% for Dynamic), but more Free-tier deadlines (71.6\% versus 22.4\%). Static EDF+DRR keeps the configured quantum weights; Dynamic varies them within bounds. Plain EDF remains competitive at light load.
 
-\textbf{Threats to validity.} (i) Tier, deadline, and penalty assignments for GenTD26 are synthetic; the trace's real SLAs are unknown. (ii) Service times are assumed known at dispatch. (iii) Workers are identical and non-preemptive; GPU batching is not modeled. (iv) MILP results are limited to $n\le18$ and are not proven optimal beyond $n=14$ on one machine. (v) Dynamic EDF+DRR was tuned (floor, aging) on seeds disjoint from the evaluation seeds, but on the same synthetic family. (vi) Only one production trace is used.
+\textbf{Finding.} Deferral accounts for most of the observed SLA-rate gain. Neither the dynamic policy nor forecasting is a uniform improvement across objectives.
+
+\textbf{Threats to validity.} GenTD26 tiers, deadlines, and penalties are modeled; the real SLAs are unknown. Service times are assumed known at dispatch, and the identical, non-preemptive workers do not model GPU batching. MILP experiments are limited to $n\le18$, with no proven optima for the tested 18-request single-machine instances. Dynamic EDF+DRR was tuned on disjoint seeds from the same synthetic family, and only one production trace was replayed.
 
 \section{Conclusion}
 
-Among online policies, deadline-aware deferral of hopeless work is the single most effective SLA-rate improvement we found, and it composes cleanly with DRR tier isolation; weighted-tardiness minimization is better served by ATC. Forecast-informed quantum adaptation, at least with the small models and demand signals studied here, did not improve on static EDF+DRR, and an exact MILP shows the remaining heuristic-to-optimal gap is small for ATC/EDF on small batches. Future work includes SLA-count MILP references, preemption and batching, fairness-quanta sweeps, and additional production traces.
+Deadline-aware deferral accounts for most of the reduction in SLA misses over static EDF+DRR in this study. ATC gives the lowest weighted tardiness in the synthetic scenarios. Forecast-informed quanta provide no supported improvement in the main paired studies. The MILP benchmarks this tardiness objective and quantifies when the solver can certify an optimum, not how close any policy is to the minimum possible count of missed deadlines. Future work includes a missed-deadline-count MILP, preemption and batching, and additional production traces.
 
 \section*{Reproducibility}
-All code, seeds, and artifacts are in the project repository; \texttt{python -m src.experiments all} regenerates every CSV, and \texttt{python -m src.make\_tables} and \texttt{python -m src.make\_figures} regenerate every table and figure used in this paper.
+The repository README lists the experiment commands and parameters, including six GenTD26 test segments and 30-second MILP limits. \texttt{src.make\_tables} and \texttt{src.make\_figures} generate the paper assets from the result CSVs. The dashboard (\texttt{python -m src.dashboard}) separates saved experiments and live simulations from the archived five-policy submission (revision \texttt{b237dec}). That archive used a different trace SLA denominator, had ineffective parallel quantum enforcement, and trained its paired forecaster on the evaluation requests. It describes the earlier implementation; it is not evidence for the current algorithms. Solver search and measured runtimes can vary by machine and solver version.
 
 \begin{thebibliography}{00}
-\bibitem{liu1973} C.~L. Liu and J.~W. Layland, ``Scheduling algorithms for multiprogramming in a hard-real-time environment,'' \emph{J. ACM}, vol.~20, no.~1, pp. 46--61, 1973.
-\bibitem{dertouzos1974} M.~L. Dertouzos, ``Control robotics: The procedural control of physical processes,'' in \emph{Proc. IFIP Congress}, 1974, pp. 807--813.
-\bibitem{lenstra1977} J.~K. Lenstra, A.~H.~G. Rinnooy~Kan, and P.~Brucker, ``Complexity of machine scheduling problems,'' \emph{Ann. Discrete Math.}, vol.~1, pp. 343--362, 1977.
-\bibitem{du1990} J.~Du and J.~Y.-T. Leung, ``Minimizing total tardiness on one machine is NP-hard,'' \emph{Math. Oper. Res.}, vol.~15, no.~3, pp. 483--495, 1990.
-\bibitem{parekh1993} A.~K. Parekh and R.~G. Gallager, ``A generalized processor sharing approach to flow control in integrated services networks: The single-node case,'' \emph{IEEE/ACM Trans. Netw.}, vol.~1, no.~3, pp. 344--357, 1993.
-\bibitem{shreedhar1996} M.~Shreedhar and G.~Varghese, ``Efficient fair queuing using deficit round-robin,'' \emph{IEEE/ACM Trans. Netw.}, vol.~4, no.~3, pp. 375--385, 1996.
-\bibitem{jain1984} R.~Jain, D.-M. Chiu, and W.~R. Hawe, ``A quantitative measure of fairness and discrimination for resource allocation in shared computer systems,'' DEC, Tech. Rep. DEC-TR-301, 1984.
-\bibitem{vepsalainen1987} A.~P.~J. Vepsalainen and T.~E. Morton, ``Priority rules for job shops with weighted tardiness costs,'' \emph{Manage. Sci.}, vol.~33, no.~8, pp. 1035--1047, 1987.
-\bibitem{chen2016} T.~Chen and C.~Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. ACM SIGKDD}, 2016, pp. 785--794.
-\bibitem{huangfu2018} Q.~Huangfu and J.~A.~J. Hall, ``Parallelizing the dual revised simplex method,'' \emph{Math. Program. Comput.}, vol.~10, no.~1, pp. 119--142, 2018.
-\bibitem{gentd26} Alibaba Group, ``cluster-trace-v2026-GenAI (GenTD26),'' GitHub repository, \url{https://github.com/alibaba/clusterdata/tree/master/cluster-trace-v2026-GenAI}.
+\bibitem{dean2013} J.~Dean and L.~A. Barroso, ``The tail at scale,'' \emph{Commun. ACM}, vol.~56, no.~2, pp. 74--80, 2013, \doi{10.1145/2408776.2408794}. \opencopy{https://www.barroso.org/publications/TheTailAtScale.pdf}
+\bibitem{patke2024} A.~Patke \emph{et al.}, ``Queue management for SLO-oriented large language model serving,'' in \emph{Proc. ACM Symp. Cloud Computing (SoCC)}, 2024, pp. 18--35, \doi{10.1145/3698038.3698523}. \opencopy{https://arxiv.org/pdf/2407.00047v2}
+\bibitem{gujarati2020} A.~Gujarati \emph{et al.}, ``Serving DNNs like Clockwork: Performance predictability from the bottom up,'' in \emph{Proc. USENIX Symp. Operating Systems Design and Implementation (OSDI)}, 2020, pp. 443--462. Preprint \doi{10.48550/arXiv.2006.02464}. \opencopy{https://files.usenix.org/s3fs-public/cdn/osdi20-gujarati.pdf}
+\bibitem{kwon2023} W.~Kwon \emph{et al.}, ``Efficient memory management for large language model serving with PagedAttention,'' in \emph{Proc. ACM Symp. Operating Systems Principles (SOSP)}, 2023, pp. 611--626, \doi{10.1145/3600006.3613165}. \opencopy{https://arxiv.org/pdf/2309.06180}
+\bibitem{agrawal2024} A.~Agrawal \emph{et al.}, ``Taming throughput-latency tradeoff in LLM inference with Sarathi-Serve,'' in \emph{Proc. USENIX Symp. Operating Systems Design and Implementation (OSDI)}, 2024, pp. 117--134. Preprint \doi{10.48550/arXiv.2403.02310}. \opencopy{https://www.usenix.org/system/files/osdi24-agrawal.pdf}
+\bibitem{siavashi2025} M.~Siavashi, F.~Keshmiri Dindarloo, D.~Kosti\'c, and M.~Chiesa, ``Priority-aware preemptive scheduling for mixed-priority workloads in MoE inference,'' in \emph{Proc. Workshop on Machine Learning and Systems (EuroMLSys)}, 2025, pp. 132--138, \doi{10.1145/3721146.3721956}. \opencopy{https://arxiv.org/pdf/2503.09304}
+\bibitem{li2025} R.~Li, F.~Chen, and P.~Li, ``Semi-clairvoyant scheduling of speculative decoding requests to minimize LLM inference latency,'' in \emph{Proc. Int. Joint Conf. Artificial Intelligence (IJCAI)}, 2025, pp. 8554--8562, \doi{10.24963/ijcai.2025/951}. \opencopy{https://ijcai.org/proceedings/2025/0951.pdf}
+\bibitem{chen2026} Y.~Chen \emph{et al.}, ``Towards high-goodput LLM serving with prefill-decode multiplexing,'' in \emph{Proc. ACM Int. Conf. Architectural Support for Programming Languages and Operating Systems (ASPLOS)}, vol.~2, 2026, pp. 2030--2047, \doi{10.1145/3779212.3790236}. \opencopy{https://arxiv.org/pdf/2504.14489v3}
+\bibitem{sheng2024} Y.~Sheng \emph{et al.}, ``Fairness in serving large language models,'' in \emph{Proc. USENIX Symp. Operating Systems Design and Implementation (OSDI)}, 2024, pp. 965--988. Preprint \doi{10.48550/arXiv.2401.00588}. \opencopy{https://www.usenix.org/system/files/osdi24-sheng.pdf}
+\bibitem{shreedhar1995} M.~Shreedhar and G.~Varghese, ``Efficient fair queueing using deficit round robin,'' in \emph{Proc. ACM SIGCOMM}, 1995, pp. 231--242, \doi{10.1145/217382.217453}. \opencopy{https://conferences.sigcomm.org/sigcomm/1995/papers/shreedhar.pdf}
+\bibitem{mukherjee2025} A.~Mukherjee, J.~Kuri, and C.~Singh, ``Convexity and optimization in deficit round robin scheduling for delay-constrained systems,'' in \emph{Proc. Int. Symp. Modeling and Optimization in Mobile, Ad Hoc, and Wireless Networks (WiOpt)}, 2025, pp. 1--8, \doi{10.23919/WiOpt66569.2025.11123403}. \opencopy{https://arxiv.org/pdf/2503.23366}
+\bibitem{tabatabaee2022} S.~M. Tabatabaee and J.-Y. Le Boudec, ``Deficit round-robin: A second network calculus analysis,'' \emph{IEEE/ACM Trans. Netw.}, vol.~30, no.~5, pp. 2216--2230, 2022, \doi{10.1109/TNET.2022.3164772}. \opencopy{https://arxiv.org/pdf/2106.01034}
+\bibitem{liu1973} C.~L. Liu and J.~W. Layland, ``Scheduling algorithms for multiprogramming in a hard-real-time environment,'' \emph{J. ACM}, vol.~20, no.~1, pp. 46--61, 1973, \doi{10.1145/321738.321743}. \opencopy{https://www.cs.montana.edu/bhz/classes/fall-2016/csci460/paper0.pdf}
+\bibitem{sun2024} B.~Sun, T.~Kloda, S.~Arribas Garcia, G.~Gracioli, and M.~Caccamo, ``Minimizing cache usage with fixed-priority and earliest deadline first scheduling,'' \emph{Real-Time Syst.}, vol.~60, no.~4, pp. 625--664, 2024, \doi{10.1007/s11241-024-09423-7}. \opencopy{https://link.springer.com/content/pdf/10.1007/s11241-024-09423-7.pdf}
+\bibitem{lenstra1977} J.~K. Lenstra, A.~H.~G. Rinnooy Kan, and P.~Brucker, ``Complexity of machine scheduling problems,'' \emph{Ann. Discrete Math.}, vol.~1, pp. 343--362, 1977, \doi{10.1016/S0167-5060(08)70743-X}. \opencopy{https://ir.cwi.nl/pub/18051/18051A.pdf}
+\bibitem{valente2007} J.~M.~S. Valente, ``Improving the performance of the ATC dispatch rule by using workload data to determine the lookahead parameter value,'' \emph{Int. J. Prod. Econ.}, vol.~106, no.~2, pp. 563--573, 2007, \doi{10.1016/j.ijpe.2006.06.017}. \opencopy{https://repositorio.inesctec.pt/server/api/core/bitstreams/331dcaac-7530-40e4-aaca-bae45ae21408/content}
+\bibitem{dellacroce2012} F.~Della Croce, T.~Garaix, and A.~Grosso, ``Iterated local search and very large neighborhoods for the parallel-machines total tardiness problem,'' \emph{Comput. Oper. Res.}, vol.~39, no.~6, pp. 1213--1217, 2012, \doi{10.1016/j.cor.2010.10.017}. \opencopy{https://arxiv.org/pdf/1811.02882}
+\bibitem{lin2025} Y.~Lin \emph{et al.}, ``Understanding diffusion model serving in production: A top-down analysis of workload, scheduling, and resource efficiency,'' in \emph{Proc. ACM Symp. Cloud Computing (SoCC)}, 2025, pp. 1--15, \doi{10.1145/3772052.3772206}. \opencopy{https://yanyinglin.github.io/assets/pdf/SoCC25.pdf}
+\bibitem{wu2025} S.~Wu \emph{et al.}, ``Rock: Serving multimodal models in cloud with heterogeneous-aware resource orchestration for thousands of LoRA adapters,'' in \emph{Proc. IEEE Int. Conf. Cluster Computing (CLUSTER)}, 2025, pp. 1--13, \doi{10.1109/CLUSTER59342.2025.11186463}. \opencopy{https://myzhibei.github.io/assets/pdf/Cluster25.pdf}
+\bibitem{lin2026} Y.~Lin, S.~Peng, C.~Lu, C.~Xu, and K.~Ye, ``FlexPipe: Adapting dynamic LLM serving through inflight pipeline refactoring in fragmented serverless clusters,'' in \emph{Proc. European Conf. Computer Systems (EuroSys)}, 2026, pp. 72--88, \doi{10.1145/3767295.3769316}. \opencopy{https://arxiv.org/pdf/2510.11938v2}
+\bibitem{hyndman2006} R.~J. Hyndman and A.~B. Koehler, ``Another look at measures of forecast accuracy,'' \emph{Int. J. Forecast.}, vol.~22, no.~4, pp. 679--688, 2006, \doi{10.1016/j.ijforecast.2006.03.001}. \opencopy{https://robjhyndman.com/papers/mase.pdf}
+\bibitem{jain1984} R.~Jain, D.-M. Chiu, and W.~R. Hawe, ``A quantitative measure of fairness and discrimination for resource allocation in shared computer systems,'' Digital Equipment Corp., Tech. Rep. TR-301, 1984. ArXiv repost \doi{10.48550/arXiv.cs/9809099}. \opencopy{https://arxiv.org/pdf/cs/9809099}
+\bibitem{vepsalainen1987} A.~P.~J. Veps\"al\"ainen and T.~E. Morton, ``Priority rules for job shops with weighted tardiness costs,'' \emph{Manage. Sci.}, vol.~33, no.~8, pp. 1035--1047, 1987, \doi{10.1287/mnsc.33.8.1035}.
+\bibitem{graham1979} R.~L. Graham, E.~L. Lawler, J.~K. Lenstra, and A.~H.~G. Rinnooy Kan, ``Optimization and approximation in deterministic sequencing and scheduling: A survey,'' \emph{Ann. Discrete Math.}, vol.~5, pp. 287--326, 1979, \doi{10.1016/S0167-5060(08)70356-X}. \opencopy{https://ir.cwi.nl/pub/18052/18052A.pdf}
+\bibitem{huangfu2018} Q.~Huangfu and J.~A.~J. Hall, ``Parallelizing the dual revised simplex method,'' \emph{Math. Program. Comput.}, vol.~10, no.~1, pp. 119--142, 2018, \doi{10.1007/s12532-017-0130-5}. \opencopy{https://arxiv.org/pdf/1503.01889}
+\bibitem{chen2016} T.~Chen and C.~Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp. 785--794, \doi{10.1145/2939672.2939785}. \opencopy{https://arxiv.org/pdf/1603.02754}
+\bibitem{gentd26} Alibaba Group, ``GenAI serving top-down dataset 2026 (GenTD26),'' public trace release. \href{https://github.com/alibaba/clusterdata/tree/master/cluster-trace-v2026-GenAI}{Dataset and documentation}.
 \end{thebibliography}
 
 \end{document}

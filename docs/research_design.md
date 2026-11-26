@@ -1,5 +1,10 @@
 # Research Design
 
+This document preserves the initial five-policy hypotheses. For the current
+methods, metric definitions, and results (including the Dynamic EDF+DRR
+policy, ATC, and the multi-machine MILP), see [`paper.tex`](../paper.tex) and
+the reproduction instructions in the [README](../README.md).
+
 ## Working title
 
 **Predictive EDF+DRR Scheduling for Fair, SLA-Aware Multi-Tier API Gateways**
